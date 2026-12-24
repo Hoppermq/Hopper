@@ -5,6 +5,7 @@ import "github.com/hoppermq/hopper/pkg/domain"
 // BeginFramePayload represent the Begin Frame Payload.
 type BeginFramePayload struct {
 	BasePayload
+
 	SourceID       domain.ID
 	ContainerID    domain.ID
 	RemoteChannel  uint16

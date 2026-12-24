@@ -21,7 +21,7 @@ func (mgr *Manager) FindContainersByTopic(topic string) []Container {
 	var containers []Container
 
 	containersID := mgr.Registry.data[topic]
-	for containerID, _ := range containersID {
+	for containerID := range containersID {
 		container := mgr.Containers[containerID]
 		if container != nil {
 			containers = append(containers, *container)

@@ -242,7 +242,7 @@ func TestTCP_SendMessage(t *testing.T) {
 			mockConn := mocks.NewMockConnection(t)
 			tt.setupMock(mockConn)
 
-			tcp.sendMessage(tt.message, mockConn)
+			tcp.sendMessage(t.Context(), tt.message, mockConn)
 		})
 	}
 }
@@ -386,7 +386,7 @@ func TestTCP_ProcessConnection(t *testing.T) {
 			}
 
 			tt.setupMocks(mockConn, mockEB)
-			tcp.processConnection(mockConn, context.Background())
+			tcp.processConnection(context.Background(), mockConn)
 		})
 	}
 }
@@ -447,7 +447,7 @@ func TestTCP_ReceiveMessage(t *testing.T) {
 			}
 
 			tt.setupMocks(mockConn, mockEB)
-			err := tcp.receiveMsg(mockConn, context.Background())
+			err := tcp.receiveMsg(context.Background(), mockConn)
 			if tt.expectError {
 				assert.Error(t, err)
 			} else {

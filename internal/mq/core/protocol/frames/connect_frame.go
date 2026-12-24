@@ -5,6 +5,7 @@ import "github.com/hoppermq/hopper/pkg/domain"
 // ConnectFramePayload represent the Connect Frame Payload.
 type ConnectFramePayload struct {
 	BasePayload
+
 	SourceID      domain.ID
 	clientVersion string
 	keepAlive     uint16

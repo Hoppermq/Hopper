@@ -28,6 +28,7 @@ func TestClient_UsesTheInjectedTransport(t *testing.T) {
 	t.Parallel()
 
 	transport := mocks.NewMockTransport(t)
+	transport.EXPECT().Name().Return("transport").Maybe()
 	transport.EXPECT().Run(mock.Anything).Return(errDial).Once()
 
 	c, err := client.NewClient(

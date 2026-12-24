@@ -22,13 +22,6 @@ func NewManager(generator domain.Generator) *Manager {
 	}
 }
 
-func (cm *Manager) createClient(conn domain.Connection) *Client {
-	return &Client{
-		ID:   cm.generator(),
-		Conn: conn,
-	}
-}
-
 // HandleNewClient creates a new client connection and adds it to the ClientManager.
 func (cm *Manager) HandleNewClient(conn domain.Connection) *Client {
 	cm.mut.Lock()
@@ -84,17 +77,15 @@ func (cm *Manager) GetClient(clientID domain.ID) *Client {
 }
 
 // Shutdown gracefully disconnects all clients managed by the ClientManager.
-func (cm *Manager) Shutdown(ctx context.Context) error {
+func (cm *Manager) Shutdown(_ context.Context) error {
 	cm.mut.Lock()
 	defer cm.mut.Unlock()
 
 	for id, client := range cm.client {
 		client.Mut.Lock()
 		if !client.closed && client.Conn != nil {
-			if err := client.Conn.Close(); err != nil {
-				// Log the error but continue shutting down other connections
-				// This ensures graceful shutdown even if some connections fail to close
-			}
+			// One failing close must not keep the others open.
+			_ = client.Conn.Close()
 
 			client.closed = true
 		}
@@ -104,4 +95,11 @@ func (cm *Manager) Shutdown(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func (cm *Manager) createClient(conn domain.Connection) *Client {
+	return &Client{
+		ID:   cm.generator(),
+		Conn: conn,
+	}
 }

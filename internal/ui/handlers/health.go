@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// HealthHandler renders the health page.
 func HealthHandler() gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		tmpl, err := template.ParseFiles("internal/ui/templates/health.html")

@@ -6,19 +6,20 @@ import (
 	"github.com/hoppermq/hopper/pkg/domain"
 )
 
+// Message is a message exchanged with the broker.
 type Message struct {
-	ID domain.ID
-	Topic string
+	ID      domain.ID
+	Topic   string
 	Content []byte
 	Headers map[string]string
 
 	Timestamp time.Time
-	SourceID domain.ID
+	SourceID  domain.ID
 
 	SubscriptionID domain.ID
 
 	QoS uint8
 
-	protocol string
+	protocol      string
 	originalFrame any
 }

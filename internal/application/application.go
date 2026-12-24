@@ -110,6 +110,7 @@ func (a *Application) Run(ctx context.Context) error {
 	<-ctx.Done()
 
 	if cause := context.Cause(ctx); !errors.Is(cause, ctx.Err()) {
+		//nolint:wrapcheck // It is the error a service failed with, wrapped above.
 		return cause
 	}
 

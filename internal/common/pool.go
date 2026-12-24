@@ -18,6 +18,7 @@ func NewPool[T any](f func() T) *Pool[T] {
 
 // Get return the item set in the pool.
 func (p *Pool[T]) Get() T {
+	//nolint:errcheck,forcetypeassert // New and Put only ever store a T.
 	return p.Pool.Get().(T)
 }
 

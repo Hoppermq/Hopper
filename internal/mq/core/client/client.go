@@ -1,3 +1,4 @@
+// Package client tracks the clients connected to the broker.
 package client
 
 import (

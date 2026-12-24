@@ -30,4 +30,5 @@ type Connection interface {
 	SetWriteDeadline(t time.Time) error
 }
 
+// Generator produces unique identifiers.
 type Generator func() ID

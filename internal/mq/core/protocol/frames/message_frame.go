@@ -7,6 +7,7 @@ import (
 // MessageFramePayload represents the payload for message frames in the HopperMQ protocol.
 type MessageFramePayload struct {
 	BasePayload
+
 	Topic     string
 	SourceID  domain.ID
 	MessageID domain.ID
@@ -14,6 +15,7 @@ type MessageFramePayload struct {
 	Headers   map[string]string
 }
 
+// GetSourceID returns the ID of the client that sent the message.
 func (mfp *MessageFramePayload) GetSourceID() domain.ID {
 	return mfp.SourceID
 }

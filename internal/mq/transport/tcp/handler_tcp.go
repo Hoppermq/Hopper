@@ -108,112 +108,14 @@ func (t *TCP) HandleConnection(ctx context.Context) error {
 		conn, err := listener.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
-				return ctx.Err()
+				return fmt.Errorf("transport stopped: %w", ctx.Err())
 			}
 
 			return fmt.Errorf("accept connection: %w", err)
 		}
 
-		t.wg.Go(func() { t.processConnection(conn, ctx) })
+		t.wg.Go(func() { t.processConnection(ctx, conn) })
 	}
-}
-
-func (t *TCP) processConnection(conn domain.Connection, ctx context.Context) {
-	defer func() {
-		// The broker, or the shutdown below, may have closed it already.
-		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			t.logger.Warn("failed to close connection", "error", err)
-		}
-	}()
-
-	// Reads block for up to 50 seconds. Closing the connection is what lets
-	// them return, and Stop finish, as soon as the transport is stopped.
-	stopClosing := context.AfterFunc(ctx, func() { _ = conn.Close() })
-	defer stopClosing()
-
-	evt := &events.NewConnectionEvent{
-		Conn:      conn,
-		Transport: domain.TransportTypeTCP,
-		BaseEvent: events.BaseEvent{
-			EventType: domain.EventTypeNewConnection,
-		},
-	}
-
-	if err := t.eb.Publish(ctx, evt); err != nil {
-		t.logger.Warn("failed to publish new connection event", "error", err)
-		return
-	}
-
-	t.logger.Info(
-		"channel event published",
-		"publisher",
-		t.Name(),
-		"event",
-		evt.GetType(),
-		"transport",
-		evt.GetType(),
-	)
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-			err := t.receiveMsg(conn, ctx)
-			if err != nil {
-				return
-			}
-		}
-	}
-}
-
-func (t *TCP) receiveMsg(conn domain.Connection, ctx context.Context) error {
-	reader := bufio.NewReader(conn)
-	if err := conn.SetReadDeadline(time.Now().Add(50 * time.Second)); err != nil {
-		t.logger.Warn("failed to set read deadline", "error", err)
-		return err
-	}
-
-	msg, err := reader.ReadBytes('\n')
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-
-	if err != nil {
-		if err == io.EOF {
-			t.logger.Info("client disconnected from tcp")
-			evt := &events.ClientDisconnectedEvent{
-				Transport: domain.TransportTypeTCP,
-				Conn:      conn,
-				BaseEvent: events.BaseEvent{
-					EventType: domain.EventTypeConnectionClosed,
-				},
-			}
-
-			if err := t.eb.Publish(ctx, evt); err != nil {
-				t.logger.Warn("failed to publish client disconnected event", "error", err)
-				return err
-			}
-
-			return err
-		}
-	}
-
-	t.logger.Info("new message receive", "content", msg)
-	evt := &events.MessageReceivedEvent{
-		Message:   msg,
-		Transport: domain.TransportTypeTCP,
-		BaseEvent: events.BaseEvent{
-			EventType: domain.EventTypeReceiveMessage,
-		},
-	}
-
-	if err := t.eb.Publish(ctx, evt); err != nil {
-		t.logger.Warn("failed to publish message event", "error", err)
-		return err
-	}
-
-	return nil
 }
 
 // Run binds the configured address and starts accepting connections in the
@@ -293,6 +195,104 @@ func (t *TCP) Name() string {
 	return t.cfg.ServiceName
 }
 
+func (t *TCP) processConnection(ctx context.Context, conn domain.Connection) {
+	defer func() {
+		// The broker, or the shutdown below, may have closed it already.
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.logger.WarnContext(ctx, "failed to close connection", "error", err)
+		}
+	}()
+
+	// Reads block for up to 50 seconds. Closing the connection is what lets
+	// them return, and Stop finish, as soon as the transport is stopped.
+	stopClosing := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClosing()
+
+	evt := &events.NewConnectionEvent{
+		Conn:      conn,
+		Transport: domain.TransportTypeTCP,
+		BaseEvent: events.BaseEvent{
+			EventType: domain.EventTypeNewConnection,
+		},
+	}
+
+	if err := t.eb.Publish(ctx, evt); err != nil {
+		t.logger.WarnContext(ctx, "failed to publish new connection event", "error", err)
+		return
+	}
+
+	t.logger.InfoContext(ctx, "channel event published",
+		"publisher",
+		t.Name(),
+		"event",
+		evt.GetType(),
+		"transport",
+		evt.GetType(),
+	)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+			err := t.receiveMsg(ctx, conn)
+			if err != nil {
+				return
+			}
+		}
+	}
+}
+
+func (t *TCP) receiveMsg(ctx context.Context, conn domain.Connection) error {
+	reader := bufio.NewReader(conn)
+	if err := conn.SetReadDeadline(time.Now().Add(50 * time.Second)); err != nil {
+		t.logger.WarnContext(ctx, "failed to set read deadline", "error", err)
+		return fmt.Errorf("set read deadline: %w", err)
+	}
+
+	msg, err := reader.ReadBytes('\n')
+	if ctx.Err() != nil {
+		return fmt.Errorf("transport stopped: %w", ctx.Err())
+	}
+
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			t.logger.InfoContext(ctx, "client disconnected from tcp")
+			evt := &events.ClientDisconnectedEvent{
+				Transport: domain.TransportTypeTCP,
+				Conn:      conn,
+				BaseEvent: events.BaseEvent{
+					EventType: domain.EventTypeConnectionClosed,
+				},
+			}
+
+			if pubErr := t.eb.Publish(ctx, evt); pubErr != nil {
+				t.logger.WarnContext(ctx, "failed to publish client disconnected event",
+					"error", pubErr,
+				)
+			}
+
+			return fmt.Errorf("read message: %w", err)
+		}
+	}
+
+	t.logger.InfoContext(ctx, "new message receive", "content", msg)
+	evt := &events.MessageReceivedEvent{
+		Message:   msg,
+		Transport: domain.TransportTypeTCP,
+		BaseEvent: events.BaseEvent{
+			EventType: domain.EventTypeReceiveMessage,
+		},
+	}
+
+	if err := t.eb.Publish(ctx, evt); err != nil {
+		t.logger.WarnContext(ctx, "failed to publish message event", "error", err)
+		return fmt.Errorf("publish message: %w", err)
+	}
+
+	return nil
+}
+
 func (t *TCP) handleMessageSending(ctx context.Context, ch <-chan domain.Event) {
 	for {
 		select {
@@ -303,8 +303,11 @@ func (t *TCP) handleMessageSending(ctx context.Context, ch <-chan domain.Event) 
 				return
 			}
 			if c, ok := evt.(*events.SendMessageEvent); ok {
-				t.logger.Info("new message event received", "transport", c.Transport, "clientID", c.ClientID)
-				t.sendMessage(c.Message, c.Conn)
+				t.logger.InfoContext(ctx, "new message event received",
+					"transport", c.Transport,
+					"client_id", c.ClientID,
+				)
+				t.sendMessage(ctx, c.Message, c.Conn)
 			}
 		}
 	}

@@ -1,8 +1,10 @@
+// Package serializer encodes and decodes the protocol frames.
 package serializer
 
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"sync"
 
 	"github.com/hoppermq/hopper/internal/mq/core/protocol/frames"
@@ -11,24 +13,117 @@ import (
 
 // Serializer represent the protocol serializer.
 type Serializer struct {
-	bufferPool domain.Pool[*bytes.Buffer] // since it's a global Serializer we will keep it as any atm.
+	// Since it's a global Serializer we will keep it as any atm.
+	bufferPool domain.Pool[*bytes.Buffer]
 	mu         sync.RWMutex
 }
 
+// NewSerializer return a new instance of serializer.
+func NewSerializer(pool domain.Pool[*bytes.Buffer]) *Serializer {
+	return &Serializer{
+		bufferPool: pool,
+	}
+}
+
+// SerializeFrame serialize the given frame.
+func (ps *Serializer) SerializeFrame(frame domain.Frame) ([]byte, error) {
+	buff := ps.bufferPool.Get()
+	defer ps.bufferPool.Put(buff)
+	buff.Reset()
+
+	if err := ps.writeFrameHeader(buff, frame.GetHeader()); err != nil {
+		return nil, err
+	}
+
+	if err := ps.writePayload(buff, frame); err != nil {
+		return nil, err
+	}
+
+	res := make([]byte, buff.Len())
+	copy(res, buff.Bytes())
+
+	return res, nil
+}
+
+// DeserializeFrame deserialize the given bytes to frame.
+func (ps *Serializer) DeserializeFrame(d []byte) (domain.Frame, error) {
+	r := bytes.NewReader(d)
+
+	var size, doff, frameType uint16
+	if err := binary.Read(r, binary.BigEndian, &size); err != nil {
+		return nil, fmt.Errorf("read frame size: %w", err)
+	}
+	if err := binary.Read(r, binary.BigEndian, &doff); err != nil {
+		return nil, fmt.Errorf("read frame doff: %w", err)
+	}
+	if err := binary.Read(r, binary.BigEndian, &frameType); err != nil {
+		return nil, fmt.Errorf("read frame type: %w", err)
+	}
+
+	header := &frames.Header{
+		Size: size,
+		DOFF: domain.DOFF(doff),
+		Type: domain.FrameType(frameType),
+	}
+
+	var payloadHeaderSize uint16
+	if err := binary.Read(r, binary.BigEndian, &payloadHeaderSize); err != nil {
+		return nil, fmt.Errorf("read payload header size: %w", err)
+	}
+
+	payloadHeader := &frames.PayloadHeader{Size: payloadHeaderSize}
+
+	var payload domain.Payload
+	var err error
+
+	switch domain.FrameType(frameType) {
+	case domain.FrameTypeOpen:
+		payload, err = ps.deserializeOpenPayload(r, payloadHeader)
+	case domain.FrameTypeMessage:
+		payload, err = ps.deserializeMessagePayload(r, payloadHeader)
+	case domain.FrameTypeConnect:
+		return nil, domain.ErrUnsupportedFrameType
+	default:
+		return nil, domain.ErrUnsupportedFrameType
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	frame, err := frames.CreateFrame(header, nil, payload)
+	if err != nil {
+		return nil, fmt.Errorf("create frame: %w", err)
+	}
+
+	return frame, nil
+}
+
 func (ps *Serializer) writeUint16(b *bytes.Buffer, u16 uint16) error {
-	return binary.Write(b, binary.BigEndian, u16)
+	if err := binary.Write(b, binary.BigEndian, u16); err != nil {
+		return fmt.Errorf("write uint16: %w", err)
+	}
+
+	return nil
 }
 
 func (ps *Serializer) writeUint32(b *bytes.Buffer, u32 uint32) error {
-	return binary.Write(b, binary.BigEndian, u32)
+	if err := binary.Write(b, binary.BigEndian, u32); err != nil {
+		return fmt.Errorf("write uint32: %w", err)
+	}
+
+	return nil
 }
 
 func (ps *Serializer) writeByteArray(b *bytes.Buffer, d []byte) error {
 	if err := ps.writeUint32(b, uint32(len(d))); err != nil {
 		return err
 	}
-	_, err := b.Write(d)
-	return err
+	if _, err := b.Write(d); err != nil {
+		return fmt.Errorf("write bytes: %w", err)
+	}
+
+	return nil
 }
 
 func (ps *Serializer) writeString(b *bytes.Buffer, str string) error {
@@ -36,17 +131,23 @@ func (ps *Serializer) writeString(b *bytes.Buffer, str string) error {
 		return err
 	}
 
-	_, err := b.WriteString(str)
-	return err
+	if _, err := b.WriteString(str); err != nil {
+		return fmt.Errorf("write string: %w", err)
+	}
+
+	return nil
 }
 
-func (ps *Serializer) writeID(b *bytes.Buffer, ID domain.ID) error {
-	if err := ps.writeUint32(b, uint32(len(ID))); err != nil {
+func (ps *Serializer) writeID(b *bytes.Buffer, id domain.ID) error {
+	if err := ps.writeUint32(b, uint32(len(id))); err != nil {
 		return err
 	}
 
-	_, err := b.WriteString(string(ID))
-	return err
+	if _, err := b.WriteString(string(id)); err != nil {
+		return fmt.Errorf("write identifier: %w", err)
+	}
+
+	return nil
 }
 
 func (ps *Serializer) writeFrameHeader(buff *bytes.Buffer, fh domain.HeaderFrame) error {
@@ -92,7 +193,10 @@ func (ps *Serializer) writeOpenPayload(buff *bytes.Buffer, payload domain.OpenFr
 	return ps.writeID(buff, payload.GetAssignedContainerID())
 }
 
-func (ps *Serializer) writeMessagePayload(buff *bytes.Buffer, payload domain.MessageFramePayload) error {
+func (ps *Serializer) writeMessagePayload(
+	buff *bytes.Buffer,
+	payload domain.MessageFramePayload,
+) error {
 	if err := ps.writeString(buff, payload.GetTopic()); err != nil {
 		return err
 	}
@@ -117,7 +221,10 @@ func (ps *Serializer) writeMessagePayload(buff *bytes.Buffer, payload domain.Mes
 	return nil
 }
 
-func (ps *Serializer) writeConnectPayload(buff *bytes.Buffer, payload domain.ConnectFramePayload) error {
+func (ps *Serializer) writeConnectPayload(
+	buff *bytes.Buffer,
+	payload domain.ConnectFramePayload,
+) error {
 	if err := ps.writeID(buff, payload.GetSourceID()); err != nil {
 		return err
 	}
@@ -127,76 +234,10 @@ func (ps *Serializer) writeConnectPayload(buff *bytes.Buffer, payload domain.Con
 	return ps.writeUint16(buff, payload.GetKeepAlive())
 }
 
-// SerializeFrame serialize the given frame.
-func (ps *Serializer) SerializeFrame(frame domain.Frame) ([]byte, error) {
-	buff := ps.bufferPool.Get()
-	defer ps.bufferPool.Put(buff)
-	buff.Reset()
-
-	if err := ps.writeFrameHeader(buff, frame.GetHeader()); err != nil {
-		return nil, err
-	}
-
-	if err := ps.writePayload(buff, frame); err != nil {
-		return nil, err
-	}
-
-	res := make([]byte, buff.Len())
-	copy(res, buff.Bytes())
-
-	return res, nil
-}
-
-// DeserializeFrame deserialize the given bytes to frame.
-func (ps *Serializer) DeserializeFrame(d []byte) (domain.Frame, error) {
-	r := bytes.NewReader(d)
-
-	var size, doff, frameType uint16
-	if err := binary.Read(r, binary.BigEndian, &size); err != nil {
-		return nil, err
-	}
-	if err := binary.Read(r, binary.BigEndian, &doff); err != nil {
-		return nil, err
-	}
-	if err := binary.Read(r, binary.BigEndian, &frameType); err != nil {
-		return nil, err
-	}
-
-	header := &frames.Header{
-		Size: size,
-		DOFF: domain.DOFF(doff),
-		Type: domain.FrameType(frameType),
-	}
-
-	var payloadHeaderSize uint16
-	if err := binary.Read(r, binary.BigEndian, &payloadHeaderSize); err != nil {
-		return nil, err
-	}
-
-	payloadHeader := &frames.PayloadHeader{Size: payloadHeaderSize}
-
-	var payload domain.Payload
-	var err error
-
-	switch domain.FrameType(frameType) {
-	case domain.FrameTypeOpen:
-		payload, err = ps.deserializeOpenPayload(r, payloadHeader)
-	case domain.FrameTypeMessage:
-		payload, err = ps.deserializeMessagePayload(r, payloadHeader)
-	case domain.FrameTypeConnect:
-		return nil, domain.ErrUnsupportedFrameType
-	default:
-		return nil, domain.ErrUnsupportedFrameType
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	return frames.CreateFrame(header, nil, payload)
-}
-
-func (ps *Serializer) deserializeOpenPayload(r *bytes.Reader, header domain.HeaderPayload) (*frames.OpenFramePayload, error) {
+func (ps *Serializer) deserializeOpenPayload(
+	r *bytes.Reader,
+	header domain.HeaderPayload,
+) (*frames.OpenFramePayload, error) {
 	sourceID, err := ps.readID(r)
 	if err != nil {
 		return nil, err
@@ -210,7 +251,10 @@ func (ps *Serializer) deserializeOpenPayload(r *bytes.Reader, header domain.Head
 	return frames.CreateOpenFramePayload(header, sourceID, assignedContainerID), nil
 }
 
-func (ps *Serializer) deserializeMessagePayload(r *bytes.Reader, header domain.HeaderPayload) (*frames.MessageFramePayload, error) {
+func (ps *Serializer) deserializeMessagePayload(
+	r *bytes.Reader,
+	header domain.HeaderPayload,
+) (*frames.MessageFramePayload, error) {
 	topic, err := ps.readString(r)
 	if err != nil {
 		return nil, err
@@ -229,11 +273,11 @@ func (ps *Serializer) deserializeMessagePayload(r *bytes.Reader, header domain.H
 	// Read headers map
 	var headerCount uint32
 	if err := binary.Read(r, binary.BigEndian, &headerCount); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read header count: %w", err)
 	}
 
 	headers := make(map[string]string, headerCount)
-	for i := uint32(0); i < headerCount; i++ {
+	for range headerCount {
 		key, err := ps.readString(r)
 		if err != nil {
 			return nil, err
@@ -248,20 +292,29 @@ func (ps *Serializer) deserializeMessagePayload(r *bytes.Reader, header domain.H
 	return frames.CreateMessageFramePayload(header, topic, messageID, content, headers), nil
 }
 
-func (ps *Serializer) deserializeConnectPayload(r *bytes.Reader, header domain.HeaderPayload) (domain.ConnectFramePayload, error) {
+func (ps *Serializer) deserializeConnectPayload(
+	_ *bytes.Reader,
+	_ domain.HeaderPayload,
+) (domain.ConnectFramePayload, error) {
 	return nil, domain.ErrUnsupportedFrameType
 }
 
 func (ps *Serializer) readUint16(r *bytes.Reader) (uint16, error) {
 	var val uint16
-	err := binary.Read(r, binary.BigEndian, &val)
-	return val, err
+	if err := binary.Read(r, binary.BigEndian, &val); err != nil {
+		return 0, fmt.Errorf("read integer: %w", err)
+	}
+
+	return val, nil
 }
 
 func (ps *Serializer) readUint32(r *bytes.Reader) (uint32, error) {
 	var val uint32
-	err := binary.Read(r, binary.BigEndian, &val)
-	return val, err
+	if err := binary.Read(r, binary.BigEndian, &val); err != nil {
+		return 0, fmt.Errorf("read integer: %w", err)
+	}
+
+	return val, nil
 }
 
 func (ps *Serializer) readByteArray(r *bytes.Reader) ([]byte, error) {
@@ -271,8 +324,11 @@ func (ps *Serializer) readByteArray(r *bytes.Reader) ([]byte, error) {
 	}
 
 	data := make([]byte, length)
-	_, err = r.Read(data)
-	return data, err
+	if _, err = r.Read(data); err != nil {
+		return nil, fmt.Errorf("read bytes: %w", err)
+	}
+
+	return data, nil
 }
 
 func (ps *Serializer) readString(r *bytes.Reader) (string, error) {
@@ -289,11 +345,4 @@ func (ps *Serializer) readID(r *bytes.Reader) (domain.ID, error) {
 		return "", err
 	}
 	return domain.ID(str), nil
-}
-
-// NewSerializer return a new instance of serializer.
-func NewSerializer(pool domain.Pool[*bytes.Buffer]) *Serializer {
-	return &Serializer{
-		bufferPool: pool,
-	}
 }

@@ -7,8 +7,7 @@ import (
 )
 
 // ExtendedFrameHeader is an interface for extended frame headers in the HopperMQ protocol.
-type ExtendedFrameHeader interface {
-}
+type ExtendedFrameHeader any
 
 // BasePayload provides common payload functionality.
 type BasePayload struct {

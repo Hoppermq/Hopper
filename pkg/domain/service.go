@@ -2,7 +2,8 @@ package domain
 
 import "context"
 
-// Service represent the contract for the Service that can be used by the application or as subservice by the broker.
+// Service represent the contract for the Service that can be used by the application
+// or as subservice by the broker.
 // Implementations must be safe to Stop even if Run failed or was never called.
 type Service interface {
 	// Name identifies the service in logs.

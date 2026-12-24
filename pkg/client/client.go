@@ -4,6 +4,7 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/hoppermq/hopper/pkg/domain"
 )
 
+// ClientState tells whether the client is running.
 type ClientState bool
 
 // Client represent the sdk client.
@@ -90,12 +92,12 @@ func NewClient(opts ...Option) (*Client, error) {
 
 // Run start the client sdk workers.
 func (c *Client) Run(ctx context.Context) error {
-	c.logger.Info("starting hopperMQ client")
+	c.logger.InfoContext(ctx, "starting hopperMQ client")
 	ctx, c.cancel = context.WithCancel(ctx)
 
 	c.setState(true)
 	if err := c.transport.Run(ctx); err != nil {
-		return err
+		return fmt.Errorf("run %s: %w", c.transport.Name(), err)
 	}
 
 	<-ctx.Done()
@@ -104,7 +106,7 @@ func (c *Client) Run(ctx context.Context) error {
 
 // Stop gracefully shutdown the client sdk.
 func (c *Client) Stop(ctx context.Context) error {
-	c.logger.Info("stopping hopperMQ client", "client_id", c.id)
+	c.logger.InfoContext(ctx, "stopping hopperMQ client", "client_id", c.id)
 	c.setState(false)
 
 	if c.cancel != nil {
@@ -118,7 +120,7 @@ func (c *Client) Stop(ctx context.Context) error {
 	}
 
 	c.wg.Wait()
-	c.logger.Info("hopperMQ client stopped successfully")
+	c.logger.InfoContext(ctx, "hopperMQ client stopped successfully")
 	return nil
 }
 

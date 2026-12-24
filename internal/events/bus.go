@@ -3,6 +3,7 @@ package events
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/hoppermq/hopper/pkg/domain"
@@ -68,19 +69,7 @@ func NewEventBus(opts ...Option) (*EventBus, error) {
 	return eb, nil
 }
 
-func (eb *EventBus) getSubscribers(eventType domain.EventType) []domain.EventChannel {
-	eb.mu.RLock()
-	defer eb.mu.RUnlock()
-
-	subs, ok := eb.channels[eventType]
-	if !ok {
-		return nil
-	}
-
-	return subs
-}
-
-// Subscribe a service to a related topic
+// Subscribe a service to a related topic.
 func (eb *EventBus) Subscribe(eventType string) <-chan domain.Event {
 	eb.mu.Lock()
 	defer eb.mu.Unlock()
@@ -107,7 +96,7 @@ func (eb *EventBus) Publish(ctx context.Context, event domain.Event) error {
 		default:
 			dropped++
 		case <-ctx.Done():
-			return ctx.Err()
+			return fmt.Errorf("publish %s: %w", event.GetType(), ctx.Err())
 		}
 	}
 
@@ -124,4 +113,16 @@ func (eb *EventBus) maxBuffer() uint16 {
 	}
 
 	return eb.cfg.MaxBuffer
+}
+
+func (eb *EventBus) getSubscribers(eventType domain.EventType) []domain.EventChannel {
+	eb.mu.RLock()
+	defer eb.mu.RUnlock()
+
+	subs, ok := eb.channels[eventType]
+	if !ok {
+		return nil
+	}
+
+	return subs
 }

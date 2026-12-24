@@ -16,8 +16,7 @@ func (b *Broker) handleNewClientConnection(ctx context.Context, evt *events.NewC
 		b.generator,
 		client.ID,
 	)
-	b.logger.Info(
-		"new container created",
+	b.logger.InfoContext(ctx, "new container created",
 		"container_id",
 		ctr.GetID(),
 		"current_state",
@@ -41,13 +40,13 @@ func (b *Broker) handleNewClientConnection(ctx context.Context, evt *events.NewC
 		framePayload,
 	)
 	if err != nil {
-		b.logger.Warn("failed to create frame from payload", "error", err)
+		b.logger.WarnContext(ctx, "failed to create frame from payload", "error", err)
 		return
 	}
 
 	data, err := b.serializer.SerializeFrame(frame)
 	if err != nil {
-		b.logger.Warn("failed to serialize frame", "error", err)
+		b.logger.WarnContext(ctx, "failed to serialize frame", "error", err)
 	}
 	sendMsgEvt := &events.SendMessageEvent{
 		ClientID:  client.ID,
@@ -60,75 +59,88 @@ func (b *Broker) handleNewClientConnection(ctx context.Context, evt *events.NewC
 	}
 
 	if err := b.eb.Publish(ctx, sendMsgEvt); err != nil {
-		b.logger.Warn("failed to publish new message send event", "error", err)
+		b.logger.WarnContext(ctx, "failed to publish new message send event", "error", err)
 		return
 	}
 
 	b.containerManager.UpdateContainerState(ctr.ID, domain.ContainerOpenSent)
-
 }
 
 func (b *Broker) handleConnectionClosed(ctx context.Context, evt *events.ClientDisconnectEvent) {
-	b.logger.Info("client disconnected event", "client", evt.ClientID)
+	b.logger.InfoContext(ctx, "client disconnected event", "client", evt.ClientID)
 
 	b.clientManager.RemoveClient(evt.ClientID)
 }
 
-func (b *Broker) handleConnectionClosedByConn(ctx context.Context, evt *events.ClientDisconnectedEvent) {
+func (b *Broker) handleConnectionClosedByConn(
+	ctx context.Context,
+	evt *events.ClientDisconnectedEvent,
+) {
 	client := b.clientManager.GetClientByConnection(evt.Conn)
 	if client == nil {
-		b.logger.Warn("client not found for disconnected connection")
+		b.logger.WarnContext(ctx, "client not found for disconnected connection")
 		return
 	}
 
-	b.logger.Info("client disconnected event", "client", client.ID)
+	b.logger.InfoContext(ctx, "client disconnected event", "client", client.ID)
 
 	b.clientManager.RemoveClient(client.ID)
 }
 
+// RouteControlFrames hands a control frame to the container of its client.
 func (b *Broker) RouteControlFrames(ctx context.Context, frame domain.Frame) {
 	frameType := frame.GetType()
 
-	container := b.getContainerForFrame(frame)
-	if container == nil {
-		b.logger.Warn("container not found for frame", "frame_type", frameType)
+	ctr := b.getContainerForFrame(ctx, frame)
+	if ctr == nil {
+		b.logger.WarnContext(ctx, "container not found for frame", "frame_type", frameType)
 		return
 	}
 
 	sendCallback := b.createFrameSendCallback()
 
-	if err := container.HandleFrame(ctx, frame, sendCallback); err != nil {
-		b.logger.Error("failed to handle frame in container",
+	if err := ctr.HandleFrame(ctx, frame, sendCallback); err != nil {
+		b.logger.ErrorContext(ctx, "failed to handle frame in container",
 			"frame_type", frameType,
-			"container_id", container.GetID(),
+			"container_id", ctr.GetID(),
 			"error", err)
 		return
 	}
 
-	b.logger.Info("frame handled successfully",
+	b.logger.InfoContext(ctx, "frame handled successfully",
 		"frame_type", frameType,
-		"container_id", container.GetID(),
-		"container_state", container.GetState())
+		"container_id", ctr.GetID(),
+		"container_state", ctr.GetState())
 }
 
-func (b *Broker) RouteMessageFrames(frame domain.Frame) {
-	framePayload := frame.GetPayload().(*frames.MessageFramePayload)
+// RouteMessageFrames opens a channel for the message topic on every subscribed
+// container.
+func (b *Broker) RouteMessageFrames(ctx context.Context, frame domain.Frame) {
+	framePayload, ok := frame.GetPayload().(domain.MessageFramePayload)
+	if !ok {
+		b.logger.WarnContext(ctx, "invalid payload type for message frame")
+		return
+	}
+
 	containers := b.containerManager.FindContainersByTopic(
 		framePayload.GetTopic(),
 	)
-	for _, container := range containers {
-		container.CreateChannel(
+	for _, ctr := range containers {
+		ctr.CreateChannel(
 			framePayload.GetTopic(),
 			b.generator,
 		)
-
 	}
 }
 
-func (b *Broker) RouteErrorFrames(frame domain.Frame) {}
+// RouteErrorFrames ignores error frames: handling them is not implemented yet.
+func (b *Broker) RouteErrorFrames(_ domain.Frame) {}
 
-// getContainerForFrame extracts the container from a frame based on its type and payload
-func (b *Broker) getContainerForFrame(frame domain.Frame) *container.Container {
+// getContainerForFrame extracts the container from a frame based on its type and payload.
+func (b *Broker) getContainerForFrame(
+	ctx context.Context,
+	frame domain.Frame,
+) *container.Container {
 	var sourceID domain.ID
 
 	switch frame.GetType() {
@@ -142,22 +154,26 @@ func (b *Broker) getContainerForFrame(frame domain.Frame) *container.Container {
 		}
 	case domain.FrameTypeSubscribe:
 		if _, ok := frame.GetPayload().(domain.SubscribeFramePayload); ok {
-			b.logger.Warn("Subscribe frame handling not yet implemented")
+			b.logger.WarnContext(ctx, "Subscribe frame handling not yet implemented")
 			return nil
 		}
 	default:
-		b.logger.Warn("unsupported frame type for container lookup", "frame_type", frame.GetType())
+		b.logger.WarnContext(ctx, "unsupported frame type for container lookup",
+			"frame_type", frame.GetType(),
+		)
 		return nil
 	}
 
 	if sourceID == "" {
-		b.logger.Warn("could not extract source ID from frame", "frame_type", frame.GetType())
+		b.logger.WarnContext(ctx, "could not extract source ID from frame",
+			"frame_type", frame.GetType(),
+		)
 		return nil
 	}
 
 	client := b.clientManager.GetClient(sourceID)
 	if client == nil {
-		b.logger.Warn("client not found", "source_id", sourceID)
+		b.logger.WarnContext(ctx, "client not found", "source_id", sourceID)
 		return nil
 	}
 
@@ -191,7 +207,7 @@ func (b *Broker) createFrameSendCallback() func(context.Context, domain.Frame, d
 			return fmt.Errorf("failed to publish send message event: %w", err)
 		}
 
-		b.logger.Info("frame sent via callback",
+		b.logger.InfoContext(ctx, "frame sent via callback",
 			"frame_type", frame.GetType(),
 			"client_id", clientID)
 
