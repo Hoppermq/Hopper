@@ -6,5 +6,4 @@ import "context"
 type Transport interface {
 	Service
 	HandleConnection(ctx context.Context) error
-	RegisterEventBus(eb IEventBus)
 }

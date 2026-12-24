@@ -13,10 +13,14 @@ func main() {
 		return
 	}
 
-	sdk := client.NewClient(
+	sdk, err := client.NewClient(
 		client.WithConfig(nil),
 		client.WithLogger(logger),
 	)
+	if err != nil {
+		logger.Error("create client", "error", err)
+		return
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

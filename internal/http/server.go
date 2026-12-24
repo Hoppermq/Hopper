@@ -1,111 +1,143 @@
-// Package http  represent the http service.
+// Package http exposes the HTTP transport. It is a thin adapter around the
+// giniservice HTTP server that satisfies domain.Service, so the application can
+// start and stop it like any other service. Both the metrics endpoint and the UI
+// are instances of it, told apart by their configuration and routes.
 package http
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
-	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
-	"github.com/hoppermq/hopper/internal/config"
-	"github.com/hoppermq/hopper/internal/http/routes"
 	"github.com/hoppermq/hopper/pkg/domain"
+	ginihttp "github.com/zixyos/giniservice/http"
 )
 
-// HTTP is the HTTP Server of hoppermq
-type HTTP struct {
-	config *config.Configuration
+// Verify at compile time that a Server is a service the application can run.
+var _ domain.Service = (*Server)(nil)
+
+// RouteRegistration mounts one feature's routes on the router it is handed.
+type RouteRegistration func(router gin.IRouter)
+
+// Server adapts the giniservice HTTP server to the domain.Service contract. The
+// zero value is not usable; build one with NewServer.
+type Server struct {
 	logger *slog.Logger
-	eb     domain.IEventBus
-	cancel context.CancelFunc
-
-	// should be a domain interface here
-	engine *gin.Engine
-	server *http.Server
+	srv    *ginihttp.Server
+	cfg    *ginihttp.Config
+	routes []RouteRegistration
+	onStop []func()
 }
 
-// Option is the type that represent the function to configure the server.
-type Option func(*HTTP)
+// Option configures a Server during construction. It is an interface rather than
+// a bare function type so that options stay comparable in tests and can grow
+// behaviour later without breaking callers.
+type Option interface {
+	apply(s *Server)
+}
 
-// WithLogger inject the logger to the http server.
+// optionFunc adapts a plain function to the Option interface.
+type optionFunc func(*Server)
+
+func (f optionFunc) apply(s *Server) { f(s) }
+
+// WithLogger sets the structured logger used by the server. It is required:
+// NewServer fails when no logger is provided.
 func WithLogger(logger *slog.Logger) Option {
-	return func(h *HTTP) {
-		h.logger = logger
-	}
+	return optionFunc(func(s *Server) {
+		s.logger = logger
+	})
 }
 
-// WithContext inject the cancelfunc ctx.
-func WithContext(ctx context.CancelFunc) Option {
-	return func(h *HTTP) {
-		h.cancel = ctx
-	}
+// WithConfig sets the HTTP configuration (listen port, timeouts, telemetry). It
+// is required: NewServer fails when no configuration is provided.
+func WithConfig(cfg *ginihttp.Config) Option {
+	return optionFunc(func(s *Server) {
+		s.cfg = cfg
+	})
 }
 
-// WithConfiguration inject the configuration.
-func WithConfiguration(cfg *config.Configuration) Option {
-	return func(h *HTTP) {
-		h.config = cfg
-	}
+// WithRoutes adds route registrations to be mounted at the root. It can be
+// passed more than once; registrations accumulate.
+func WithRoutes(routes ...RouteRegistration) Option {
+	return optionFunc(func(s *Server) {
+		s.routes = append(s.routes, routes...)
+	})
 }
 
-// WithEngine inject the http engine.
-func WithEngine(engine *gin.Engine) Option {
-	return func(h *HTTP) {
-		h.engine = engine
-	}
+// WithOnStop adds functions called when Stop begins, before in-flight requests
+// are drained. Handlers that stream until told otherwise need it, because
+// draining would wait for them until its deadline.
+func WithOnStop(fns ...func()) Option {
+	return optionFunc(func(s *Server) {
+		s.onStop = append(s.onStop, fns...)
+	})
 }
 
-// NewHTTPServer return a new HTTP.
-func NewHTTPServer(opts ...Option) *HTTP {
-	httpServer := &HTTP{}
-
+// NewServer builds a Server from opts. It returns an error when a required
+// option is missing or when the underlying giniservice server cannot be created,
+// so a caller never receives a partially initialised Server.
+func NewServer(opts ...Option) (*Server, error) {
+	s := &Server{}
 	for _, opt := range opts {
-		opt(httpServer)
+		opt.apply(s)
 	}
 
-	httpServer.server = &http.Server{
-		Addr:         ":" + strconv.Itoa(int(httpServer.config.Server.MetricsPort)),
-		Handler:      httpServer.engine,
-		ReadTimeout:  10,
-		WriteTimeout: 10,
+	if s.logger == nil {
+		return nil, errors.New("http server: logger is required")
 	}
 
-	return httpServer
+	if s.cfg == nil {
+		return nil, errors.New("http server: config is required")
+	}
+
+	srv, err := ginihttp.NewHTTPServer(
+		ginihttp.WithLogger(s.logger),
+		ginihttp.WithHTTPServer(s.cfg),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("http server: %w", err)
+	}
+
+	for _, register := range s.routes {
+		register(srv.Engine())
+	}
+
+	s.srv = srv
+
+	return s, nil
 }
 
-// Run start the services.
-func (h *HTTP) Run(ctx context.Context) error {
-	h.logger.Info("starting the http server component", "name", h.Name())
-	h.eb.Subscribe(string(domain.EventTypeNewConnection))
-	h.eb.Subscribe(string(domain.EventTypeSendMessage))
+// Run starts the HTTP server in the background; shutdown is driven by Stop.
+func (s *Server) Run(ctx context.Context) error {
+	s.logger.InfoContext(ctx, "starting http server",
+		"name", s.Name(),
+		"port", s.cfg.HTTPServer.Port,
+	)
 
-	routes.RegisterBaseRoutes(h.engine)
-	if err := h.engine.Run(h.server.Addr); err != nil {
-		h.logger.Warn("http server stopped", "error", err)
+	if err := s.srv.Run(ctx); err != nil {
+		return fmt.Errorf("run http server: %w", err)
 	}
 
-	go func() {
-		if err := h.server.ListenAndServe(); err != nil {
-			h.logger.Warn("error while serving http server", "error", err)
-		}
-	}()
-
-	<-ctx.Done()
 	return nil
 }
 
-// Stop shutdown gracefully the http service.
-func (h *HTTP) Stop(ctx context.Context) error {
+// Stop gracefully shuts the HTTP server down, honouring ctx's deadline.
+func (s *Server) Stop(ctx context.Context) error {
+	for _, fn := range s.onStop {
+		fn()
+	}
+
+	if err := s.srv.Stop(ctx); err != nil {
+		return fmt.Errorf("stop http server: %w", err)
+	}
+
 	return nil
 }
 
-// Name return the service name.
-func (h *HTTP) Name() string {
-	return "hopper-http-server"
-}
-
-// RegisterEventBus attach the event bus to the service.
-func (h *HTTP) RegisterEventBus(eb domain.IEventBus) {
-	h.eb = eb
+// Name returns the service name.
+func (s *Server) Name() string {
+	return s.cfg.ServiceName
 }

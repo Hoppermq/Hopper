@@ -1,13 +1,15 @@
-// Package transport provides all the transport handler for the Hopper message queue system.
+// Package tcp provides the TCP transport of the Hopper message queue system.
 package tcp
 
 import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 
@@ -15,93 +17,119 @@ import (
 	"github.com/hoppermq/hopper/pkg/domain"
 )
 
-// TCP is an TCP handler.
+// Verify at compile time that a TCP is a transport the mq service can run.
+var _ domain.Transport = (*TCP)(nil)
+
+// Config holds the TCP transport settings.
+type Config struct {
+	ServiceName string `koanf:"service_name"`
+	Host        string `koanf:"host"`
+	Port        uint16 `koanf:"port"`
+}
+
+// TCP accepts client connections and bridges them to the event bus. The zero
+// value is not usable; build one with NewTCP.
 type TCP struct {
-	Listener net.Listener
-	logger   *slog.Logger
-
-	eb domain.IEventBus
-
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-}
-
-type config struct {
-	lconf  *net.ListenConfig
 	logger *slog.Logger
+	cfg    *Config
+	eb     domain.IEventBus
+
+	wg sync.WaitGroup
+
+	// mu guards listener and cancel, written by Run and read by Stop.
+	mu       sync.RWMutex
+	listener net.Listener
+	cancel   context.CancelFunc
 }
 
-type Option func(*config) error
+// Option configures a TCP during construction. It is an interface rather than a
+// bare function type so that options stay comparable in tests and can grow
+// behaviour later without breaking callers.
+type Option interface {
+	apply(t *TCP)
+}
 
+// optionFunc adapts a plain function to the Option interface.
+type optionFunc func(*TCP)
+
+func (f optionFunc) apply(t *TCP) { f(t) }
+
+// WithLogger sets the structured logger used by the transport. Required.
 func WithLogger(logger *slog.Logger) Option {
-	return func(c *config) error {
-		c.logger = logger
-
-		return nil
-	}
+	return optionFunc(func(t *TCP) {
+		t.logger = logger
+	})
 }
 
-func WithListener(listenerConfig *net.ListenConfig) Option {
-	return func(c *config) error {
-		c.lconf = listenerConfig
-
-		return nil
-	}
+// WithConfig sets the transport configuration (name, listen address). Required.
+func WithConfig(cfg *Config) Option {
+	return optionFunc(func(t *TCP) {
+		t.cfg = cfg
+	})
 }
 
-// NewTCP return the new tcp handler.
-func NewTCP(ctx context.Context, opts ...Option) (*TCP, error) {
-	handlerConfig := &config{}
+// WithEventBus sets the bus connections and messages are published on. Required.
+func WithEventBus(eb domain.IEventBus) Option {
+	return optionFunc(func(t *TCP) {
+		t.eb = eb
+	})
+}
+
+// NewTCP builds a TCP from opts. It returns an error when a required option is
+// missing. It performs no I/O: the port is only bound by Run.
+func NewTCP(opts ...Option) (*TCP, error) {
+	t := &TCP{}
 	for _, opt := range opts {
-		err := opt(handlerConfig)
-		if err != nil {
-			return nil, err
-		}
+		opt.apply(t)
 	}
 
-	l, err := handlerConfig.lconf.Listen(ctx, "tcp", ":5672")
-	if err != nil {
-		return nil, err
+	if t.logger == nil {
+		return nil, errors.New("tcp transport: logger is required")
 	}
 
-	return &TCP{
-		Listener: l,
-		logger:   handlerConfig.logger,
-	}, nil
+	if t.cfg == nil {
+		return nil, errors.New("tcp transport: config is required")
+	}
+
+	if t.eb == nil {
+		return nil, errors.New("tcp transport: event bus is required")
+	}
+
+	return t, nil
 }
 
+// HandleConnection accepts connections until the listener is closed.
 func (t *TCP) HandleConnection(ctx context.Context) error {
+	t.mu.RLock()
+	listener := t.listener
+	t.mu.RUnlock()
+
 	for {
-		conn, err := t.Listener.Accept()
+		conn, err := listener.Accept()
 		if err != nil {
-			select {
-			case <-ctx.Done():
-				t.logger.Info("context canceled, stopping connection handler")
+			if ctx.Err() != nil {
 				return ctx.Err()
-			default:
-				t.logger.Warn("failed to accept connection", "error", err)
-				return err
 			}
+
+			return fmt.Errorf("accept connection: %w", err)
 		}
-		go t.processConnection(conn, ctx)
+
+		t.wg.Go(func() { t.processConnection(conn, ctx) })
 	}
 }
 
 func (t *TCP) processConnection(conn domain.Connection, ctx context.Context) {
-	t.wg.Add(1)
-	defer t.wg.Done()
-
-	defer func(conn domain.Connection) {
-		err := conn.Close()
-		if err != nil {
+	defer func() {
+		// The broker, or the shutdown below, may have closed it already.
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 			t.logger.Warn("failed to close connection", "error", err)
 		}
-	}(conn)
+	}()
 
-	if t.eb == nil {
-		t.logger.Warn("EventBus not registered, skipping event publishing")
-		return
-	}
+	// Reads block for up to 50 seconds. Closing the connection is what lets
+	// them return, and Stop finish, as soon as the transport is stopped.
+	stopClosing := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stopClosing()
 
 	evt := &events.NewConnectionEvent{
 		Conn:      conn,
@@ -147,6 +175,10 @@ func (t *TCP) receiveMsg(conn domain.Connection, ctx context.Context) error {
 	}
 
 	msg, err := reader.ReadBytes('\n')
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	if err != nil {
 		if err == io.EOF {
 			t.logger.Info("client disconnected from tcp")
@@ -168,11 +200,6 @@ func (t *TCP) receiveMsg(conn domain.Connection, ctx context.Context) error {
 	}
 
 	t.logger.Info("new message receive", "content", msg)
-	if t.eb == nil {
-		t.logger.Warn("EventBus not registered, skipping event publishing")
-		return err
-	}
-
 	evt := &events.MessageReceivedEvent{
 		Message:   msg,
 		Transport: domain.TransportTypeTCP,
@@ -189,41 +216,64 @@ func (t *TCP) receiveMsg(conn domain.Connection, ctx context.Context) error {
 	return nil
 }
 
-// Run wil start the tcp component.
+// Run binds the configured address and starts accepting connections in the
+// background. It returns an error when the address cannot be bound.
 func (t *TCP) Run(ctx context.Context) error {
-	t.logger.Info("starting TCP component")
+	ctx, cancel := context.WithCancel(ctx)
 
-	ctx, t.cancel = context.WithCancel(ctx)
+	addr := net.JoinHostPort(t.cfg.Host, strconv.Itoa(int(t.cfg.Port)))
+
+	var lc net.ListenConfig
+
+	listener, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		cancel()
+
+		return fmt.Errorf("listen on %s: %w", addr, err)
+	}
+
+	t.mu.Lock()
+	t.listener = listener
+	t.cancel = cancel
+	t.mu.Unlock()
 
 	msgSenderCh := t.eb.Subscribe(string(domain.EventTypeSendMessage))
 
-	t.spawnHandler(ctx, func(ctx context.Context) {
-		t.handleMessageSending(ctx, msgSenderCh)
+	t.wg.Go(func() { t.handleMessageSending(ctx, msgSenderCh) })
+	t.wg.Go(func() {
+		if err := t.HandleConnection(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			t.logger.WarnContext(ctx, "tcp transport stopped accepting", "error", err)
+		}
 	})
 
-	go func() {
-		t.logger.Info("TCP server running", "port", t.Listener.Addr().String())
-		if err := t.HandleConnection(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			t.logger.Warn("TCP Handler failed", "error", err)
-		}
-	}()
+	t.logger.InfoContext(ctx, "tcp transport running", "address", listener.Addr().String())
 
 	return nil
 }
 
-// Stop will shut down gracefully the tcp component.
+// Stop closes the listener and every open connection, then waits for their
+// handlers to return, honouring ctx's deadline.
 func (t *TCP) Stop(ctx context.Context) error {
-	t.logger.Info("stopping TCP Component")
+	t.logger.InfoContext(ctx, "stopping tcp transport")
 
-	if t.cancel != nil {
-		t.cancel()
+	t.mu.RLock()
+	listener, cancel := t.listener, t.cancel
+	t.mu.RUnlock()
+
+	if cancel != nil {
+		cancel()
 	}
 
-	if err := t.Listener.Close(); err != nil {
-		t.logger.Warn("error closing listener", "error", err)
+	var errs []error
+
+	if listener != nil {
+		if err := listener.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("close listener: %w", err))
+		}
 	}
 
 	done := make(chan struct{})
+
 	go func() {
 		t.wg.Wait()
 		close(done)
@@ -231,23 +281,16 @@ func (t *TCP) Stop(ctx context.Context) error {
 
 	select {
 	case <-done:
-		t.logger.Info("All connections closed gracefully")
-	case <-time.After(10 * time.Second):
-		t.logger.Warn("Timeout waiting for connections to close")
+	case <-ctx.Done():
+		errs = append(errs, fmt.Errorf("wait for connections to close: %w", ctx.Err()))
 	}
 
-	return nil
+	return errors.Join(errs...)
 }
 
-// Name will return the component name.
+// Name returns the service name.
 func (t *TCP) Name() string {
-	return "tcp-handler"
-}
-
-// RegisterEventBus will attach the event bus to the component.
-func (t *TCP) RegisterEventBus(eb domain.IEventBus) {
-	t.eb = eb
-	t.logger.Info("EventBus registered with TCP", "service", t.Name())
+	return t.cfg.ServiceName
 }
 
 func (t *TCP) handleMessageSending(ctx context.Context, ch <-chan domain.Event) {
@@ -265,12 +308,4 @@ func (t *TCP) handleMessageSending(ctx context.Context, ch <-chan domain.Event) 
 			}
 		}
 	}
-}
-
-func (t *TCP) spawnHandler(ctx context.Context, eventHandler func(ctx2 context.Context)) {
-	t.wg.Add(1)
-	go func() {
-		defer t.wg.Done()
-		eventHandler(ctx)
-	}()
 }

@@ -1,4 +1,4 @@
-// Package routes represents the http routes package.
+// Package routes holds the route table of the HTTP API.
 package routes
 
 import (
@@ -7,9 +7,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// RegisterBaseRoutes register http routes
-func RegisterBaseRoutes(e *gin.Engine) {
-	e.GET("/", func(ctx *gin.Context) {
-		ctx.JSON(http.StatusOK, "hello world")
-	})
+// BaseRoutes returns a registration that mounts the routes under "/". Pass the
+// result to http.WithRoutes.
+func BaseRoutes() func(router gin.IRouter) {
+	return func(router gin.IRouter) {
+		router.GET("/", func(ctx *gin.Context) {
+			ctx.JSON(http.StatusOK, "hello world")
+		})
+	}
 }

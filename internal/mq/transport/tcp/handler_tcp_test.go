@@ -8,59 +8,46 @@ import (
 	"net"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/hoppermq/hopper/internal/events"
 	"github.com/hoppermq/hopper/pkg/domain"
 	"github.com/hoppermq/hopper/pkg/domain/mocks"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
 func TestNewTCP(t *testing.T) {
 	t.Parallel()
-	type args struct {
-		ctx  context.Context
-		opts []Option
-	}
+
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name    string
-		args    args
-		want    bool
-		wantErr assert.ValueAssertionFunc
+		opts    []Option
+		wantErr string
 	}{
 		{
-			name: "Create_TCP_Handler_With_Option_Error",
-			args: args{
-				ctx: context.Background(),
-				opts: []Option{
-					func(c *config) error {
-						return errors.New("option error")
-					},
-				},
-			},
-			want: false,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				err := value.(error)
-				return assert.Error(t, err) &&
-					assert.Contains(t, err.Error(), "option error")
-			},
+			name:    "error - no options",
+			wantErr: "tcp transport: logger is required",
 		},
 		{
-			name: "Create_TCP_Handler_With_Valid_Options",
-			args: args{
-				ctx: context.Background(),
-				opts: []Option{
-					WithLogger(slog.New(slog.NewJSONHandler(os.Stdout, nil))),
-					WithListener(&net.ListenConfig{}),
-				},
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				tcp := value.(*TCP)
-				return assert.NotNil(t, tcp) &&
-					assert.NotNil(t, tcp.logger) &&
-					assert.Equal(t, "tcp", tcp.Name())
+			name:    "error - logger only",
+			opts:    []Option{WithLogger(logger)},
+			wantErr: "tcp transport: config is required",
+		},
+		{
+			name:    "error - no event bus",
+			opts:    []Option{WithLogger(logger), WithConfig(&Config{})},
+			wantErr: "tcp transport: event bus is required",
+		},
+		{
+			name: "success - every required option supplied",
+			opts: []Option{
+				WithLogger(logger),
+				WithConfig(&Config{ServiceName: "tcp-handler"}),
+				WithEventBus(mocks.NewMockIEventBus(t)),
 			},
 		},
 	}
@@ -69,149 +56,82 @@ func TestNewTCP(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := NewTCP(tt.args.ctx, tt.args.opts...)
+			got, err := NewTCP(tt.opts...)
 
-			if tt.want {
-				assert.NoError(t, err)
-				assert.NotNil(t, got)
-			} else {
-				if tt.wantErr != nil {
-					tt.wantErr(t, err)
-				}
-				if err == nil {
-					assert.NotNil(t, got)
-					assert.Equal(t, "tcp-handler", got.Name())
-				}
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				require.Nil(t, got)
+
+				return
 			}
+
+			require.NoError(t, err)
+			require.Equal(t, "tcp-handler", got.Name())
 		})
 	}
 }
 
-func TestTCP_Options(t *testing.T) {
-	t.Parallel()
-	type args struct {
-		option Option
-	}
+func newTestTCP(t *testing.T, port uint16) (*TCP, *events.EventBus) {
+	t.Helper()
 
-	tests := []struct {
-		name    string
-		args    args
-		want    bool
-		wantErr assert.ValueAssertionFunc
-	}{
-		{
-			name: "WithLogger_Option",
-			args: args{
-				option: WithLogger(slog.New(slog.NewJSONHandler(os.Stdout, nil))),
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				config := value.(*config)
-				return assert.NotNil(t, config.logger)
-			},
-		},
-		{
-			name: "WithListener_Option",
-			args: args{
-				option: WithListener(&net.ListenConfig{}),
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				config := value.(*config)
-				return assert.NotNil(t, config.lconf)
-			},
-		},
-		{
-			name: "WithLogger_Nil_Option",
-			args: args{
-				option: WithLogger(nil),
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				config := value.(*config)
-				return assert.Nil(t, config.logger)
-			},
-		},
-	}
+	eb, err := events.NewEventBus(events.WithConfig(&events.Config{}))
+	require.NoError(t, err)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	transport, err := NewTCP(
+		WithLogger(slog.New(slog.DiscardHandler)),
+		WithConfig(&Config{ServiceName: "tcp-handler", Host: "127.0.0.1", Port: port}),
+		WithEventBus(eb),
+	)
+	require.NoError(t, err)
 
-			config := &config{}
-			err := tt.args.option(config)
-
-			assert.Equal(t, tt.want, err == nil)
-
-			if tt.wantErr != nil {
-				tt.wantErr(t, config)
-			}
-		})
-	}
+	return transport, eb
 }
 
-func TestTCP_RegisterEventBus(t *testing.T) {
+func TestTCP_RunFailsWhenThePortIsTaken(t *testing.T) {
 	t.Parallel()
-	type args struct {
-		tcp *TCP
-		eb  domain.IEventBus
-	}
 
-	tests := []struct {
-		name    string
-		args    args
-		want    bool
-		wantErr assert.ValueAssertionFunc
-	}{
-		{
-			name: "RegisterEventBus_Successfully",
-			args: args{
-				tcp: &TCP{
-					logger: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
-				},
-				eb: mocks.NewMockIEventBus(t),
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				args := value.(args)
-				args.tcp.RegisterEventBus(args.eb)
-				return assert.Equal(t, args.eb, args.tcp.eb)
-			},
-		},
-		{
-			name: "RegisterEventBus_With_Valid_Logger",
-			args: args{
-				tcp: &TCP{
-					logger: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
-				},
-				eb: mocks.NewMockIEventBus(t),
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				args := value.(args)
-				args.tcp.RegisterEventBus(args.eb)
-				return assert.Equal(t, args.eb, args.tcp.eb)
-			},
-		},
-	}
+	var lc net.ListenConfig
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+	taken, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
 
-			assert.Equal(t, tt.want, tt.args.tcp != nil)
+	defer taken.Close()
 
-			if tt.wantErr != nil {
-				tt.wantErr(t, tt.args)
-			}
-		})
-	}
+	transport, _ := newTestTCP(t, uint16(taken.Addr().(*net.TCPAddr).Port))
+
+	require.ErrorContains(t, transport.Run(t.Context()), "listen on")
+	require.NoError(t, transport.Stop(t.Context()), "Stop must be safe after a failed Run")
+}
+
+func TestTCP_StopClosesOpenConnections(t *testing.T) {
+	t.Parallel()
+
+	transport, eb := newTestTCP(t, 0)
+	connected := eb.Subscribe(string(domain.EventTypeNewConnection))
+
+	require.NoError(t, transport.Run(t.Context()))
+
+	conn, err := net.Dial("tcp", transport.listener.Addr().String())
+	require.NoError(t, err)
+
+	defer conn.Close()
+
+	<-connected
+
+	// The client stays idle, so its handler is blocked on a 50s read.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	require.NoError(t, transport.Stop(ctx))
+
+	_, err = conn.Read(make([]byte, 1))
+	require.Error(t, err)
 }
 
 func TestTCP_Name(t *testing.T) {
 	t.Parallel()
 
-	tcp := &TCP{}
+	tcp := &TCP{cfg: &Config{ServiceName: "tcp-handler"}}
 	assert.Equal(t, "tcp-handler", tcp.Name())
 }
 
@@ -232,7 +152,7 @@ func TestTCP_Stop(t *testing.T) {
 			name: "Stop_Without_Run",
 			args: args{
 				tcp: &TCP{
-					Listener: &mockListener{
+					listener: &mockListener{
 						acceptCh: make(chan acceptResult, 1),
 						closeCh:  make(chan struct{}),
 					},
@@ -253,7 +173,7 @@ func TestTCP_Stop(t *testing.T) {
 			name: "Stop_With_Nil_Cancel",
 			args: args{
 				tcp: &TCP{
-					Listener: &mockListener{
+					listener: &mockListener{
 						acceptCh: make(chan acceptResult, 1),
 						closeCh:  make(chan struct{}),
 					},
@@ -268,70 +188,6 @@ func TestTCP_Stop(t *testing.T) {
 
 				stopErr := args.tcp.Stop(args.ctx)
 				return assert.NoError(t, stopErr)
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tt.want, tt.args.tcp != nil)
-
-			if tt.wantErr != nil {
-				tt.wantErr(t, tt.args)
-			}
-		})
-	}
-}
-
-func TestTCP_ComponentValidation(t *testing.T) {
-	t.Parallel()
-	type args struct {
-		tcp *TCP
-	}
-
-	tests := []struct {
-		name    string
-		args    args
-		want    bool
-		wantErr assert.ValueAssertionFunc
-	}{
-		{
-			name: "TCP_Component_Properties",
-			args: args{
-				tcp: &TCP{
-					logger: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
-					eb:     mocks.NewMockIEventBus(t),
-					Listener: &mockListener{
-						acceptCh: make(chan acceptResult, 1),
-						closeCh:  make(chan struct{}),
-					},
-				},
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				args := value.(args)
-
-				return assert.Equal(t, "tcp-handler", args.tcp.Name()) &&
-					assert.NotNil(t, args.tcp.logger) &&
-					assert.NotNil(t, args.tcp.eb) &&
-					assert.NotNil(t, args.tcp.Listener)
-			},
-		},
-		{
-			name: "TCP_Component_With_Minimal_Setup",
-			args: args{
-				tcp: &TCP{
-					logger: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
-				},
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				args := value.(args)
-
-				return assert.Equal(t, "tcp-handler", args.tcp.Name()) &&
-					assert.NotNil(t, args.tcp.logger)
 			},
 		},
 	}
@@ -525,6 +381,7 @@ func TestTCP_ProcessConnection(t *testing.T) {
 
 			tcp := &TCP{
 				logger: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
+				cfg:    &Config{ServiceName: "tcp-handler"},
 				eb:     mockEB,
 			}
 
@@ -585,6 +442,7 @@ func TestTCP_ReceiveMessage(t *testing.T) {
 
 			tcp := &TCP{
 				logger: slog.New(slog.NewJSONHandler(os.Stdout, nil)),
+				cfg:    &Config{ServiceName: "tcp-handler"},
 				eb:     mockEB,
 			}
 

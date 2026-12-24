@@ -74,40 +74,53 @@ type Client struct {
 	wg sync.WaitGroup
 }
 
-type Option func(*Client)
+// Verify at compile time that a Client is a transport the SDK can run.
+var _ domain.Transport = (*Client)(nil)
+
+// Option configures a Client during construction. It is an interface rather than
+// a bare function type so that options stay comparable in tests and can grow
+// behaviour later without breaking callers.
+type Option interface {
+	apply(c *Client)
+}
+
+// optionFunc adapts a plain function to the Option interface.
+type optionFunc func(*Client)
+
+func (f optionFunc) apply(c *Client) { f(c) }
 
 // WithLogger sets the logger for the TCP client
 func WithLogger(logger *slog.Logger) Option {
-	return func(c *Client) {
+	return optionFunc(func(c *Client) {
 		c.logger = logger
-	}
+	})
 }
 
 // WithAddress sets the target address and port
 func WithAddress(address string, port int) Option {
-	return func(c *Client) {
+	return optionFunc(func(c *Client) {
 		c.config.address = address
 		c.config.port = port
-	}
+	})
 }
 
 // WithRetryConfig sets the retry configuration
 func WithRetryConfig(maxRetries int, delay time.Duration, backoff float64, maxWait time.Duration) Option {
-	return func(c *Client) {
+	return optionFunc(func(c *Client) {
 		c.config.maxRetries = maxRetries
 		c.config.retryDelay = delay
 		c.config.retryBackoff = backoff
 		c.config.maxRetryWait = maxWait
-	}
+	})
 }
 
 // WithHealthConfig sets health monitoring configuration
 func WithHealthConfig(interval time.Duration, circuitFailures int, circuitTimeout time.Duration) Option {
-	return func(c *Client) {
+	return optionFunc(func(c *Client) {
 		c.config.healthCheckInterval = interval
 		c.config.circuitFailures = circuitFailures
 		c.config.circuitTimeout = circuitTimeout
-	}
+	})
 }
 
 func (t *Client) Run(ctx context.Context) error {
@@ -119,7 +132,7 @@ func (t *Client) Run(ctx context.Context) error {
 	go func() {
 		err := t.HandleConnection(ctx)
 		if err != nil {
-			t.logger.Warn("Error handling connection: ", err)
+			t.logger.Warn("error handling connection", "error", err)
 			<-ctx.Done()
 		}
 	}()
@@ -178,11 +191,6 @@ func (t *Client) HandleConnection(ctx context.Context) error {
 			}
 		}
 	}
-}
-
-func (t *Client) RegisterEventBus(eb domain.IEventBus) {
-	//TODO implement me
-	panic("implement me")
 }
 
 // Name returns the service name
@@ -438,7 +446,7 @@ func NewTCPClient(opts ...Option) *Client {
 	atomic.StoreInt32(&t.circuit.state, int32(CircuitClosed))
 
 	for _, opt := range opts {
-		opt(t)
+		opt.apply(t)
 	}
 
 	if t.logger == nil {
