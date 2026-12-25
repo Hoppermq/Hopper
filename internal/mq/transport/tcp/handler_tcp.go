@@ -6,12 +6,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/hoppermq/hopper/internal/events"
 	"github.com/hoppermq/hopper/pkg/domain"
@@ -203,8 +201,8 @@ func (t *TCP) processConnection(ctx context.Context, conn domain.Connection) {
 		}
 	}()
 
-	// Reads block for up to 50 seconds. Closing the connection is what lets
-	// them return, and Stop finish, as soon as the transport is stopped.
+	// An idle client is not an error, so reads have no deadline. Closing the
+	// connection is what lets them return, and Stop finish.
 	stopClosing := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopClosing()
 
@@ -230,12 +228,16 @@ func (t *TCP) processConnection(ctx context.Context, conn domain.Connection) {
 		evt.GetType(),
 	)
 
+	// One reader for the whole connection, so that messages arriving together are
+	// all read.
+	reader := bufio.NewReader(conn)
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		default:
-			err := t.receiveMsg(ctx, conn)
+			err := t.receiveMsg(ctx, conn, reader)
 			if err != nil {
 				return
 			}
@@ -243,37 +245,33 @@ func (t *TCP) processConnection(ctx context.Context, conn domain.Connection) {
 	}
 }
 
-func (t *TCP) receiveMsg(ctx context.Context, conn domain.Connection) error {
-	reader := bufio.NewReader(conn)
-	if err := conn.SetReadDeadline(time.Now().Add(50 * time.Second)); err != nil {
-		t.logger.WarnContext(ctx, "failed to set read deadline", "error", err)
-		return fmt.Errorf("set read deadline: %w", err)
-	}
-
+func (t *TCP) receiveMsg(
+	ctx context.Context,
+	conn domain.Connection,
+	reader *bufio.Reader,
+) error {
 	msg, err := reader.ReadBytes('\n')
 	if ctx.Err() != nil {
 		return fmt.Errorf("transport stopped: %w", ctx.Err())
 	}
 
 	if err != nil {
-		if errors.Is(err, io.EOF) {
-			t.logger.InfoContext(ctx, "client disconnected from tcp")
-			evt := &events.ClientDisconnectedEvent{
-				Transport: domain.TransportTypeTCP,
-				Conn:      conn,
-				BaseEvent: events.BaseEvent{
-					EventType: domain.EventTypeConnectionClosed,
-				},
-			}
-
-			if pubErr := t.eb.Publish(ctx, evt); pubErr != nil {
-				t.logger.WarnContext(ctx, "failed to publish client disconnected event",
-					"error", pubErr,
-				)
-			}
-
-			return fmt.Errorf("read message: %w", err)
+		t.logger.InfoContext(ctx, "client disconnected from tcp", "reason", err)
+		evt := &events.ClientDisconnectedEvent{
+			Transport: domain.TransportTypeTCP,
+			Conn:      conn,
+			BaseEvent: events.BaseEvent{
+				EventType: domain.EventTypeConnectionClosed,
+			},
 		}
+
+		if pubErr := t.eb.Publish(ctx, evt); pubErr != nil {
+			t.logger.WarnContext(ctx, "failed to publish client disconnected event",
+				"error", pubErr,
+			)
+		}
+
+		return fmt.Errorf("read message: %w", err)
 	}
 
 	t.logger.InfoContext(ctx, "new message receive", "content", msg)
