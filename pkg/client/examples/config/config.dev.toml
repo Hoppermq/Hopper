@@ -6,8 +6,6 @@ max_retries = 3
 timeout = 3600
 
 [connection]
-host = "localhost"
-port = 5672
 protocol = "tcp"
 keep_alive = true
 heartbeat_interval = 3600
@@ -15,6 +13,12 @@ reconnect_backoff = 3600
 max_reconnect_attempts = 5
 
 [transport]
+host = "localhost"
+port = 5672
+reconnect_interval = "5s"
+health_check_interval = "30s"
+circuit_failures = 5
+circuit_timeout = "60s"
 type = "tcp"
 buffer_size = 1024
 compression_enabled = false

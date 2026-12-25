@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hoppermq/hopper/pkg/client/config"
 	"github.com/hoppermq/hopper/pkg/domain"
 )
 
@@ -44,19 +45,7 @@ type Client struct {
 	connMu sync.RWMutex
 
 	logger *slog.Logger
-	config struct {
-		port         int
-		address      string
-		maxRetries   int
-		maxRetryWait time.Duration
-		retryDelay   time.Duration
-		retryBackoff float64
-
-		healthCheckInterval time.Duration
-		circuitFailures     int
-		circuitTimeout      time.Duration
-		reconnectInterval   time.Duration
-	}
+	config *config.TransportConfig
 
 	health struct {
 		status            int32
@@ -103,70 +92,20 @@ func WithLogger(logger *slog.Logger) Option {
 	})
 }
 
-// WithAddress sets the target address and port.
-func WithAddress(address string, port int) Option {
+// WithConfig sets the transport section of the client configuration. It is
+// required: the transport has no default of its own.
+func WithConfig(cfg *config.TransportConfig) Option {
 	return optionFunc(func(c *Client) {
-		c.config.address = address
-		c.config.port = port
+		c.config = cfg
 	})
 }
 
-// WithRetryConfig sets the retry configuration.
-func WithRetryConfig(
-	maxRetries int,
-	delay time.Duration,
-	backoff float64,
-	maxWait time.Duration,
-) Option {
-	return optionFunc(func(c *Client) {
-		c.config.maxRetries = maxRetries
-		c.config.retryDelay = delay
-		c.config.retryBackoff = backoff
-		c.config.maxRetryWait = maxWait
-	})
-}
-
-// WithHealthConfig sets health monitoring configuration.
-func WithHealthConfig(
-	interval time.Duration,
-	circuitFailures int,
-	circuitTimeout time.Duration,
-) Option {
-	return optionFunc(func(c *Client) {
-		c.config.healthCheckInterval = interval
-		c.config.circuitFailures = circuitFailures
-		c.config.circuitTimeout = circuitTimeout
-	})
-}
-
-// NewTCPClient creates a new production-grade TCP client service.
-func NewTCPClient(opts ...Option) *Client {
+// NewTCPClient builds the TCP transport of the SDK from opts. It returns an error
+// when a required option is missing or the configuration is invalid.
+func NewTCPClient(opts ...Option) (*Client, error) {
 	t := &Client{
 		done:    make(chan struct{}),
 		errChan: make(chan error, 1),
-		config: struct {
-			port                int
-			address             string
-			maxRetries          int
-			maxRetryWait        time.Duration
-			retryDelay          time.Duration
-			retryBackoff        float64
-			healthCheckInterval time.Duration
-			circuitFailures     int
-			circuitTimeout      time.Duration
-			reconnectInterval   time.Duration
-		}{
-			port:                5672,
-			address:             "127.0.0.1",
-			maxRetries:          10,
-			maxRetryWait:        300 * time.Second,
-			retryDelay:          1 * time.Second,
-			retryBackoff:        1.5,
-			healthCheckInterval: 30 * time.Second,
-			circuitFailures:     5,
-			circuitTimeout:      60 * time.Second,
-			reconnectInterval:   5 * time.Second,
-		},
 	}
 
 	atomic.StoreInt32(&t.health.status, int32(StatusDisconnected))
@@ -177,10 +116,16 @@ func NewTCPClient(opts ...Option) *Client {
 	}
 
 	if t.logger == nil {
-		t.logger = slog.Default()
+		return nil, errors.New("tcp client: logger is required")
+	}
+	if t.config == nil {
+		return nil, errors.New("tcp client: config is required")
+	}
+	if err := t.config.Validate(); err != nil {
+		return nil, fmt.Errorf("tcp client: %w", err)
 	}
 
-	return t
+	return t, nil
 }
 
 // Run starts the connection workers and waits for the first connection.
@@ -240,7 +185,7 @@ func (t *Client) Stop(ctx context.Context) error {
 func (t *Client) HandleConnection(ctx context.Context) error {
 	defer t.wg.Done()
 
-	ticker := time.NewTicker(t.config.reconnectInterval)
+	ticker := time.NewTicker(t.config.ReconnectInterval)
 	defer ticker.Stop()
 
 	for {
@@ -318,7 +263,7 @@ func (t *Client) HandleConnectionError(ctx context.Context, err error) {
 func (t *Client) healthMonitor(ctx context.Context) {
 	defer t.wg.Done()
 
-	ticker := time.NewTicker(t.config.healthCheckInterval)
+	ticker := time.NewTicker(t.config.HealthCheckInterval)
 	defer ticker.Stop()
 
 	for {
@@ -374,7 +319,7 @@ func (t *Client) attemptConnection(ctx context.Context) {
 
 	t.setHealthStatus(StatusConnecting)
 
-	addr := net.JoinHostPort(t.config.address, strconv.Itoa(t.config.port))
+	addr := net.JoinHostPort(t.config.Host, strconv.Itoa(t.config.Port))
 
 	dialer := net.Dialer{Timeout: 5 * time.Second}
 
@@ -425,9 +370,9 @@ func (t *Client) recordCircuitFailure(ctx context.Context) {
 	failures := atomic.AddInt32(&t.circuit.failures, 1)
 	t.circuit.lastFailure = time.Now()
 
-	if int(failures) >= t.config.circuitFailures {
+	if int(failures) >= t.config.CircuitFailures {
 		atomic.StoreInt32(&t.circuit.state, int32(CircuitOpen))
-		t.circuit.nextRetry = time.Now().Add(t.config.circuitTimeout)
+		t.circuit.nextRetry = time.Now().Add(t.config.CircuitTimeout)
 		t.logger.WarnContext(ctx, "circuit breaker opened", "failures", failures)
 	}
 }
