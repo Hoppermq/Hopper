@@ -3,9 +3,7 @@ package config
 
 import (
 	"embed"
-	"errors"
 	"fmt"
-	"time"
 
 	"github.com/zixyos/goloader/config"
 )
@@ -18,7 +16,7 @@ type ClientConfig struct {
 	Environment string `koanf:"environment"`
 	Name        string `koanf:"name"`
 	Version     string `koanf:"version"`
-	MaxRetries  int    `koanf:"max_retries"`
+	MaxRetries  int    `koanf:"maxRetries"`
 	Timeout     int    `koanf:"timeout"`
 }
 
@@ -29,35 +27,6 @@ type TransportConfig struct {
 	Port      int    `koanf:"port"`
 	Keepalive string `koanf:"keepalive"`
 	Heartbeat string `koanf:"heartbeat"`
-
-	// ReconnectInterval is how often a lost connection is retried.
-	ReconnectInterval time.Duration `koanf:"reconnect_interval"`
-	// HealthCheckInterval is how often the connection is checked.
-	HealthCheckInterval time.Duration `koanf:"health_check_interval"`
-	// CircuitFailures is how many failures in a row pause the reconnections.
-	CircuitFailures int `koanf:"circuit_failures"`
-	// CircuitTimeout is how long the reconnections stay paused.
-	CircuitTimeout time.Duration `koanf:"circuit_timeout"`
-}
-
-// Validate reports the first setting the transport cannot run with.
-func (c *TransportConfig) Validate() error {
-	switch {
-	case c.Host == "":
-		return errors.New("transport.host is required")
-	case c.Port < 1 || c.Port > 65535:
-		return fmt.Errorf("transport.port must be between 1 and 65535, got %d", c.Port)
-	case c.ReconnectInterval <= 0:
-		return errors.New("transport.reconnect_interval must be positive")
-	case c.HealthCheckInterval <= 0:
-		return errors.New("transport.health_check_interval must be positive")
-	case c.CircuitFailures <= 0:
-		return errors.New("transport.circuit_failures must be positive")
-	case c.CircuitTimeout <= 0:
-		return errors.New("transport.circuit_timeout must be positive")
-	}
-
-	return nil
 }
 
 // SecurityConfig is a placeholder for the TLS settings.

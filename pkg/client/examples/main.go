@@ -5,7 +5,6 @@ import (
 	"context"
 
 	"github.com/hoppermq/hopper/pkg/client"
-	"github.com/hoppermq/hopper/pkg/client/config"
 	"github.com/zixyos/glog"
 )
 
@@ -18,14 +17,8 @@ func main() {
 		return
 	}
 
-	cfg, err := config.LoadConfig()
-	if err != nil {
-		logger.ErrorContext(ctx, "load client config", "error", err)
-		return
-	}
-
 	sdk, err := client.NewClient(
-		client.WithConfig(cfg),
+		client.WithConfig(nil),
 		client.WithLogger(logger),
 	)
 	if err != nil {

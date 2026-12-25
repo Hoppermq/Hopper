@@ -34,7 +34,6 @@ type Client struct {
 	wg     sync.WaitGroup
 	cancel context.CancelFunc
 
-	config *config.ClientConfiguration
 	logger *slog.Logger
 }
 
@@ -50,12 +49,10 @@ type optionFunc func(*Client)
 
 func (f optionFunc) apply(c *Client) { f(c) }
 
-// WithConfig sets the client configuration. Its transport section is handed to the
-// TCP transport, so it is required unless WithTransport is used.
-func WithConfig(cfg *config.ClientConfiguration) Option {
-	return optionFunc(func(c *Client) {
-		c.config = cfg
-	})
+// WithConfig is accepted for forward compatibility: the client does not read its
+// configuration yet.
+func WithConfig(_ *config.ClientConfig) Option {
+	return optionFunc(func(*Client) {})
 }
 
 // WithLogger sets the structured logger used by the client. It is required:
@@ -67,7 +64,7 @@ func WithLogger(logger *slog.Logger) Option {
 }
 
 // WithTransport sets the transport used to reach the broker. It is optional: a
-// TCP transport built from the client configuration is used when it is not set.
+// TCP transport to the default local address is used when it is not set.
 func WithTransport(transport domain.Transport) Option {
 	return optionFunc(func(c *Client) {
 		c.transport = transport
@@ -87,18 +84,7 @@ func NewClient(opts ...Option) (*Client, error) {
 	}
 
 	if c.transport == nil {
-		if c.config == nil {
-			return nil, errors.New("client: config is required when no transport is set")
-		}
-
-		transport, err := tcp.NewTCPClient(
-			tcp.WithLogger(c.logger),
-			tcp.WithConfig(&c.config.Transport),
-		)
-		if err != nil {
-			return nil, fmt.Errorf("client: %w", err)
-		}
-		c.transport = transport
+		c.transport = tcp.NewTCPClient(tcp.WithLogger(c.logger))
 	}
 
 	return c, nil

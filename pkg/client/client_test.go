@@ -1,15 +1,11 @@
 package client_test
 
 import (
-	"context"
 	"errors"
 	"log/slog"
-	"net"
 	"testing"
-	"time"
 
 	"github.com/hoppermq/hopper/pkg/client"
-	"github.com/hoppermq/hopper/pkg/client/config"
 	"github.com/hoppermq/hopper/pkg/domain/mocks"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -23,63 +19,9 @@ func TestNewClient(t *testing.T) {
 	_, err := client.NewClient()
 	require.EqualError(t, err, "client: logger is required")
 
-	logger := client.WithLogger(slog.New(slog.DiscardHandler))
-
-	_, err = client.NewClient(logger)
-	require.EqualError(t, err, "client: config is required when no transport is set")
-
-	_, err = client.NewClient(logger, client.WithConfig(&config.ClientConfiguration{}))
-	require.EqualError(t, err, "client: tcp client: transport.host is required")
-}
-
-func TestClient_DialsTheConfiguredAddress(t *testing.T) {
-	t.Parallel()
-
-	var lc net.ListenConfig
-	listener, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	c, err := client.NewClient(client.WithLogger(slog.New(slog.DiscardHandler)))
 	require.NoError(t, err)
-	defer func() { require.NoError(t, listener.Close()) }()
-
-	accepted := make(chan error, 1)
-	go func() {
-		conn, acceptErr := listener.Accept()
-		if acceptErr == nil {
-			acceptErr = conn.Close()
-		}
-		accepted <- acceptErr
-	}()
-
-	addr, ok := listener.Addr().(*net.TCPAddr)
-	require.True(t, ok)
-
-	c, err := client.NewClient(
-		client.WithLogger(slog.New(slog.DiscardHandler)),
-		client.WithConfig(&config.ClientConfiguration{Transport: config.TransportConfig{
-			Host:                "127.0.0.1",
-			Port:                addr.Port,
-			ReconnectInterval:   10 * time.Millisecond,
-			HealthCheckInterval: time.Minute,
-			CircuitFailures:     5,
-			CircuitTimeout:      time.Minute,
-		}}),
-	)
-	require.NoError(t, err)
-
-	ctx, cancel := context.WithCancel(t.Context())
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		_ = c.Run(ctx)
-	}()
-
-	select {
-	case err = <-accepted:
-		require.NoError(t, err)
-	case <-time.After(5 * time.Second):
-		t.Error("the client did not dial the configured address")
-	}
-	cancel()
-	<-stopped
+	require.NotNil(t, c)
 }
 
 func TestClient_UsesTheInjectedTransport(t *testing.T) {
