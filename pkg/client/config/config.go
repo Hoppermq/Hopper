@@ -10,7 +10,7 @@ import (
 	"github.com/zixyos/goloader/config"
 )
 
-//go:embed *.toml
+//go:embed config.toml
 var configFs embed.FS
 
 // ClientConfig identifies the client.
@@ -18,21 +18,17 @@ type ClientConfig struct {
 	Environment string `koanf:"environment"`
 	Name        string `koanf:"name"`
 	Version     string `koanf:"version"`
-	MaxRetries  int    `koanf:"max_retries"`
-	Timeout     int    `koanf:"timeout"`
 }
 
 // TransportConfig holds the settings used to reach the broker.
 type TransportConfig struct {
-	Protocol  string `koanf:"protocol"`
-	Host      string `koanf:"host"`
-	Port      int    `koanf:"port"`
-	Keepalive string `koanf:"keepalive"`
-	Heartbeat string `koanf:"heartbeat"`
+	Host string `koanf:"host"`
+	Port int    `koanf:"port"`
 
 	// ReconnectInterval is how often a lost connection is retried.
 	ReconnectInterval time.Duration `koanf:"reconnect_interval"`
-	// HealthCheckInterval is how often the connection is checked.
+	// HealthCheckInterval is how often an idle connection is probed, with TCP
+	// keep-alives.
 	HealthCheckInterval time.Duration `koanf:"health_check_interval"`
 	// CircuitFailures is how many failures in a row pause the reconnections.
 	CircuitFailures int `koanf:"circuit_failures"`
@@ -82,11 +78,14 @@ func (c *ClientConfiguration) PostLoad() error {
 	return nil
 }
 
-// LoadConfig reads the embedded configuration for the current APP_ENV.
+// LoadConfig returns the SDK defaults, with environment variables such as
+// TRANSPORT_HOST and TRANSPORT_PORT taking precedence. The result can be modified
+// before it is given to the client.
 func LoadConfig() (*ClientConfiguration, error) {
 	var cfg ClientConfiguration
 
-	if err := config.Load(&cfg, config.WithFs(configFs)); err != nil {
+	err := config.Load(&cfg, config.WithFs(configFs), config.WithFName("config.toml"))
+	if err != nil {
 		return nil, fmt.Errorf("load client config: %w", err)
 	}
 

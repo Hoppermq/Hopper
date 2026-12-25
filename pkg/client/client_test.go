@@ -1,7 +1,6 @@
 package client_test
 
 import (
-	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -65,21 +64,33 @@ func TestClient_DialsTheConfiguredAddress(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(t.Context())
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		_ = c.Run(ctx)
-	}()
+	require.NoError(t, c.Run(t.Context()))
 
 	select {
 	case err = <-accepted:
 		require.NoError(t, err)
 	case <-time.After(5 * time.Second):
-		t.Error("the client did not dial the configured address")
+		t.Fatal("the client did not dial the configured address")
 	}
-	cancel()
-	<-stopped
+
+	require.NoError(t, c.Stop(t.Context()))
+}
+
+func TestClient_StopStopsTheTransport(t *testing.T) {
+	t.Parallel()
+
+	transport := mocks.NewMockTransport(t)
+	transport.EXPECT().Name().Return("transport").Maybe()
+	transport.EXPECT().Run(mock.Anything).Return(nil).Once()
+	transport.EXPECT().Stop(mock.Anything).Return(errDial).Once()
+
+	c, err := client.NewClient(
+		client.WithLogger(slog.New(slog.DiscardHandler)),
+		client.WithTransport(transport),
+	)
+	require.NoError(t, err)
+	require.NoError(t, c.Run(t.Context()))
+	require.ErrorIs(t, c.Stop(t.Context()), errDial)
 }
 
 func TestClient_UsesTheInjectedTransport(t *testing.T) {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 
 	"github.com/hoppermq/hopper/pkg/client/config"
 	"github.com/hoppermq/hopper/pkg/client/transport/tcp"
@@ -21,7 +20,6 @@ type Client struct {
 	id    domain.ID
 	state ClientState
 
-	conn      domain.Connection
 	transport domain.Transport
 
 	subscriptions     map[string]string
@@ -29,10 +27,6 @@ type Client struct {
 
 	inboundQueue  chan string
 	outboundQueue chan string
-
-	mu     sync.RWMutex
-	wg     sync.WaitGroup
-	cancel context.CancelFunc
 
 	config *config.ClientConfiguration
 	logger *slog.Logger
@@ -104,37 +98,31 @@ func NewClient(opts ...Option) (*Client, error) {
 	return c, nil
 }
 
-// Run start the client sdk workers.
+// Run connects to the broker and returns once the client is connected. The client
+// then works in the background until Stop is called or ctx ends.
 func (c *Client) Run(ctx context.Context) error {
 	c.logger.InfoContext(ctx, "starting hopperMQ client")
-	ctx, c.cancel = context.WithCancel(ctx)
 
-	c.setState(true)
 	if err := c.transport.Run(ctx); err != nil {
 		return fmt.Errorf("run %s: %w", c.transport.Name(), err)
 	}
 
-	<-ctx.Done()
+	c.setState(true)
+
 	return nil
 }
 
-// Stop gracefully shutdown the client sdk.
+// Stop disconnects from the broker, honouring ctx's deadline.
 func (c *Client) Stop(ctx context.Context) error {
 	c.logger.InfoContext(ctx, "stopping hopperMQ client", "client_id", c.id)
 	c.setState(false)
 
-	if c.cancel != nil {
-		c.cancel()
+	if err := c.transport.Stop(ctx); err != nil {
+		return fmt.Errorf("stop %s: %w", c.transport.Name(), err)
 	}
 
-	if c.conn != nil {
-		if err := c.conn.Close(); err != nil {
-			panic(err)
-		}
-	}
-
-	c.wg.Wait()
 	c.logger.InfoContext(ctx, "hopperMQ client stopped successfully")
+
 	return nil
 }
 

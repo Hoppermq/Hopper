@@ -29,5 +29,5 @@ tasks:
     cmds:
       - mkdir -p {{.BUILD_DIR}}
       - echo "🔨 Building Hopper client..."
-      - go build -o {{.BUILD_DIR}}/hopper-client {{.MODULE}}/pkg/client
+      - go build -o {{.BUILD_DIR}}/hopper-client {{.MODULE}}/pkg/client/examples
       - echo "✅ Client binary built at {{.BUILD_DIR}}/hopper-client"

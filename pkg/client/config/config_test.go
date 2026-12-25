@@ -11,14 +11,14 @@ import (
 // A key that does not match its koanf tag is ignored silently, so the loaded values
 // are checked rather than the absence of an error.
 func TestLoadConfig(t *testing.T) {
-	t.Setenv("APP_ENV", "dev")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("TRANSPORT_HOST", "broker.internal")
 
 	cfg, err := config.LoadConfig()
 	require.NoError(t, err)
 
-	require.Equal(t, 3, cfg.Client.MaxRetries)
 	require.Equal(t, config.TransportConfig{
-		Host:                "localhost",
+		Host:                "broker.internal",
 		Port:                5672,
 		ReconnectInterval:   5 * time.Second,
 		HealthCheckInterval: 30 * time.Second,
