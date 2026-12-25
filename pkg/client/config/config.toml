@@ -1,0 +1,15 @@
+# Defaults of the SDK. They do not depend on APP_ENV, which belongs to the
+# application using the SDK.
+
+[client]
+environment = "development"
+name = "hopper-client"
+version = "0.0.1"
+
+[transport]
+host = "localhost"
+port = 5672
+reconnect_interval = "5s"
+health_check_interval = "30s"
+circuit_failures = 5
+circuit_timeout = "60s"

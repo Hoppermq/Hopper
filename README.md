@@ -57,6 +57,7 @@ import (
     "encoding/json"
     "log/slog"
     "github.com/hoppermq/hopper/pkg/client"
+    "github.com/hoppermq/hopper/pkg/client/config"
 )
 
 type OrderEvent struct {
@@ -67,7 +68,15 @@ type OrderEvent struct {
 }
 
 func main() {
-    producer, err := client.NewClient(client.WithLogger(slog.Default()))
+    cfg, err := config.LoadConfig()
+    if err != nil {
+        panic(err)
+    }
+
+    producer, err := client.NewClient(
+        client.WithConfig(cfg),
+        client.WithLogger(slog.Default()),
+    )
     if err != nil {
         panic(err)
     }
@@ -103,6 +112,7 @@ import (
     "log"
     "log/slog"
     "github.com/hoppermq/hopper/pkg/client"
+    "github.com/hoppermq/hopper/pkg/client/config"
 )
 
 type OrderEvent struct {
@@ -113,7 +123,15 @@ type OrderEvent struct {
 }
 
 func main() {
-    consumer, err := client.NewClient(client.WithLogger(slog.Default()))
+    cfg, err := config.LoadConfig()
+    if err != nil {
+        panic(err)
+    }
+
+    consumer, err := client.NewClient(
+        client.WithConfig(cfg),
+        client.WithLogger(slog.Default()),
+    )
     if err != nil {
         panic(err)
     }
@@ -144,10 +162,19 @@ import (
     "context"
     "log/slog"
     "github.com/hoppermq/hopper/pkg/client"
+    "github.com/hoppermq/hopper/pkg/client/config"
 )
 
 func main() {
-    service, err := client.NewClient(client.WithLogger(slog.Default()))
+    cfg, err := config.LoadConfig()
+    if err != nil {
+        panic(err)
+    }
+
+    service, err := client.NewClient(
+        client.WithConfig(cfg),
+        client.WithLogger(slog.Default()),
+    )
     if err != nil {
         panic(err)
     }
