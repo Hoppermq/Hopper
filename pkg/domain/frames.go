@@ -65,7 +65,7 @@ type HeaderFrame interface {
 	GetFrameType() FrameType
 	GetSize() uint16
 	GetDOFF() DOFF
-	SetSize(uint16)
+	SetSize(size uint16)
 }
 
 // HeaderPayload represent the domain interface of a frame payload header.
@@ -86,6 +86,7 @@ type OpenFramePayload interface {
 	GetAssignedContainerID() ID
 }
 
+// OpenRcvdFramePayload is the interface for payloads acknowledging an open frame.
 type OpenRcvdFramePayload interface {
 	Payload
 	GetSourceID() ID
@@ -117,7 +118,8 @@ type SubscribeFramePayload interface {
 	GetRoutingKey() string
 }
 
-// UnsubscribeFramePayload is the interface for unsubscribe frame payloads in the HopperMQ protocol.
+// UnsubscribeFramePayload is the interface for unsubscribe frame payloads in the
+// HopperMQ protocol.
 type UnsubscribeFramePayload interface {
 	Payload
 	GetTopic() string

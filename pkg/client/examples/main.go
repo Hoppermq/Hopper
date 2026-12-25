@@ -1,3 +1,4 @@
+// Command examples shows how to start the client SDK.
 package main
 
 import (
@@ -8,18 +9,22 @@ import (
 )
 
 func main() {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	logger, err := glog.NewDefault()
 	if err != nil {
 		return
 	}
 
-	sdk := client.NewClient(
+	sdk, err := client.NewClient(
 		client.WithConfig(nil),
 		client.WithLogger(logger),
 	)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	if err != nil {
+		logger.ErrorContext(ctx, "create client", "error", err)
+		return
+	}
 
 	if err = sdk.Run(ctx); err != nil {
 		return

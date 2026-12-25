@@ -1,82 +1,45 @@
 package mq
 
 import (
-	"context"
 	"errors"
 	"log/slog"
-	"os"
 	"testing"
-	"time"
 
-	"github.com/hoppermq/hopper/pkg/domain"
 	"github.com/hoppermq/hopper/pkg/domain/mocks"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
 )
 
-func TestCreateService(t *testing.T) {
+func TestNew(t *testing.T) {
 	t.Parallel()
-	type args struct {
-		opts []Option
-	}
+
+	logger := slog.New(slog.DiscardHandler)
 
 	tests := []struct {
 		name    string
-		args    args
-		want    bool
-		wantErr assert.ValueAssertionFunc
+		opts    []Option
+		wantErr string
 	}{
 		{
-			name: "Create_Service_With_Logger_And_TCP",
-			args: args{
-				opts: []Option{
-					WithLogger(
-						slog.New(
-							slog.NewJSONHandler(os.Stdout, nil),
-						),
-					),
-				},
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				service := value.(*HopperMQService)
-				return assert.Equal(t, "hopper-mq", service.Name()) &&
-					assert.NotNil(t, service.logger) &&
-					assert.Nil(t, service.broker)
-			},
+			name:    "error - no options",
+			wantErr: "mq service: logger is required",
 		},
 		{
-			name: "Create_Service_With_Logger_Only",
-			args: args{
-				opts: []Option{
-					WithLogger(
-						slog.New(
-							slog.NewJSONHandler(os.Stdout, nil),
-						),
-					),
-				},
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				service := value.(*HopperMQService)
-				return assert.Equal(t, "hopper-mq", service.Name()) &&
-					assert.NotNil(t, service.logger) &&
-					assert.Nil(t, service.broker) &&
-					assert.Nil(t, service.tcpHandler)
-			},
+			name:    "error - logger only",
+			opts:    []Option{WithLogger(logger)},
+			wantErr: "mq service: broker is required",
 		},
 		{
-			name: "Create_Service_With_No_Options",
-			args: args{
-				opts: []Option{},
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				service := value.(*HopperMQService)
-				return assert.Equal(t, "hopper-mq", service.Name()) &&
-					assert.Nil(t, service.broker) &&
-					assert.Nil(t, service.logger) &&
-					assert.Nil(t, service.tcpHandler)
+			name:    "error - no transport",
+			opts:    []Option{WithLogger(logger), WithBroker(mocks.NewMockService(t))},
+			wantErr: "mq service: transport is required",
+		},
+		{
+			name: "success - every required option supplied",
+			opts: []Option{
+				WithLogger(logger),
+				WithBroker(mocks.NewMockService(t)),
+				WithTransport(mocks.NewMockTransport(t)),
 			},
 		},
 	}
@@ -85,231 +48,87 @@ func TestCreateService(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := New(tt.args.opts...)
-			assert.Equal(t, tt.want, got != nil)
+			got, err := New(tt.opts...)
 
-			if tt.wantErr != nil {
-				tt.wantErr(t, got)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				require.Nil(t, got)
+
+				return
 			}
+
+			require.NoError(t, err)
+			require.Equal(t, "hopper-mq", got.Name())
 		})
 	}
 }
 
-func TestHopperMQService_RegisterEventBus(t *testing.T) {
-	t.Parallel()
-	type args struct {
-		service *HopperMQService
-		eb      domain.IEventBus
-	}
+func newService(t *testing.T) (*HopperMQService, *mocks.MockService, *mocks.MockTransport) {
+	t.Helper()
 
-	tests := []struct {
-		name    string
-		args    args
-		want    bool
-		wantErr assert.ValueAssertionFunc
-	}{
-		{
-			name: "RegisterEventBus_With_All_Components",
-			args: args{
-				service: func() *HopperMQService {
-					mockBroker := mocks.NewMockIService(t)
-					mockTransport := mocks.NewMockTransport(t)
-					return &HopperMQService{
-						broker:     mockBroker,
-						tcpHandler: mockTransport,
-					}
-				}(),
-				eb: mocks.NewMockIEventBus(t),
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				args := value.(args)
-				mockBroker := args.service.broker.(*mocks.MockIService)
-				mockTransport := args.service.tcpHandler.(*mocks.MockTransport)
-				mockEB := args.eb.(*mocks.MockIEventBus)
+	broker := mocks.NewMockService(t)
+	broker.EXPECT().Name().Return("broker").Maybe()
 
-				mockBroker.EXPECT().RegisterEventBus(mockEB).Once()
-				mockTransport.EXPECT().RegisterEventBus(mockEB).Once()
+	transport := mocks.NewMockTransport(t)
+	transport.EXPECT().Name().Return("transport").Maybe()
 
-				args.service.RegisterEventBus(args.eb)
-				return assert.Equal(t, args.eb, args.service.eb)
-			},
-		},
-		{
-			name: "RegisterEventBus_With_Nil_Components",
-			args: args{
-				service: &HopperMQService{
-					broker:     nil,
-					tcpHandler: nil,
-				},
-				eb: mocks.NewMockIEventBus(t),
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				args := value.(args)
-				args.service.RegisterEventBus(args.eb)
-				return assert.Equal(t, args.eb, args.service.eb)
-			},
-		},
-	}
+	service, err := New(
+		WithLogger(slog.New(slog.DiscardHandler)),
+		WithBroker(broker),
+		WithTransport(transport),
+	)
+	require.NoError(t, err)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tt.want, tt.args.service != nil)
-
-			if tt.wantErr != nil {
-				tt.wantErr(t, tt.args)
-			}
-		})
-	}
+	return service, broker, transport
 }
 
-func TestHopperMQService_RunAndStop(t *testing.T) {
+func TestHopperMQService_Run(t *testing.T) {
 	t.Parallel()
-	type args struct {
-		service *HopperMQService
-		ctx     context.Context
-	}
 
-	tests := []struct {
-		name    string
-		args    args
-		want    bool
-		wantErr assert.ValueAssertionFunc
-	}{
-		{
-			name: "Run_And_Stop_Successfully",
-			args: args{
-				service: func() *HopperMQService {
-					mockBroker := mocks.NewMockIService(t)
-					mockTransport := mocks.NewMockTransport(t)
-					mockEB := mocks.NewMockIEventBus(t)
-					logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-					return &HopperMQService{
-						broker:     mockBroker,
-						tcpHandler: mockTransport,
-						eb:         mockEB,
-						logger:     logger,
-					}
-				}(),
-				ctx: context.Background(),
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				args := value.(args)
-				mockBroker := args.service.broker.(*mocks.MockIService)
-				mockTransport := args.service.tcpHandler.(*mocks.MockTransport)
+	t.Run("success - the broker runs before the transport", func(t *testing.T) {
+		t.Parallel()
 
-				mockBroker.EXPECT().Run(mock.Anything).Return(nil).Once()
-				mockTransport.EXPECT().Stop(mock.Anything).Return(nil).Once()
-				mockBroker.EXPECT().Stop(mock.Anything).Return(nil).Once()
+		service, broker, transport := newService(t)
 
-				done := make(chan error, 1)
-				go func() {
-					done <- args.service.Run(args.ctx)
-				}()
+		brokerRun := broker.EXPECT().Run(mock.Anything).Return(nil).Once()
+		transport.EXPECT().Run(mock.Anything).Return(nil).Once().NotBefore(brokerRun)
 
-				time.Sleep(10 * time.Millisecond)
+		require.NoError(t, service.Run(t.Context()))
+	})
 
-				stopErr := args.service.Stop(context.Background())
-				assert.NoError(t, stopErr)
+	t.Run("error - the transport does not run without a broker", func(t *testing.T) {
+		t.Parallel()
 
-				select {
-				case runErr := <-done:
-					return assert.NoError(t, runErr)
-				case <-time.After(200 * time.Millisecond):
-					t.Errorf("Run did not complete in expected time")
-					return false
-				}
-			},
-		},
-		{
-			name: "Run_With_Broker_Error",
-			args: args{
-				service: func() *HopperMQService {
-					mockBroker := mocks.NewMockIService(t)
-					mockTransport := mocks.NewMockTransport(t)
-					mockEB := mocks.NewMockIEventBus(t)
-					logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-					return &HopperMQService{
-						broker:     mockBroker,
-						tcpHandler: mockTransport,
-						eb:         mockEB,
-						logger:     logger,
-					}
-				}(),
-				ctx: context.Background(),
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				args := value.(args)
-				mockBroker := args.service.broker.(*mocks.MockIService)
-				mockTransport := args.service.tcpHandler.(*mocks.MockTransport)
+		errRun := errors.New("broker failed")
+		service, broker, _ := newService(t)
+		broker.EXPECT().Run(mock.Anything).Return(errRun).Once()
 
-				mockBroker.EXPECT().Run(mock.Anything).Return(errors.New("broker failed")).Once()
-				mockTransport.EXPECT().Stop(mock.Anything).Return(nil).Once()
-				mockBroker.EXPECT().Stop(mock.Anything).Return(nil).Once()
+		require.ErrorIs(t, service.Run(t.Context()), errRun)
+	})
 
-				done := make(chan error, 1)
-				go func() {
-					done <- args.service.Run(args.ctx)
-				}()
+	t.Run("error - the transport failure is returned", func(t *testing.T) {
+		t.Parallel()
 
-				time.Sleep(20 * time.Millisecond)
+		errRun := errors.New("port taken")
+		service, broker, transport := newService(t)
+		broker.EXPECT().Run(mock.Anything).Return(nil).Once()
+		transport.EXPECT().Run(mock.Anything).Return(errRun).Once()
 
-				stopErr := args.service.Stop(context.Background())
-				assert.NoError(t, stopErr)
+		require.ErrorIs(t, service.Run(t.Context()), errRun)
+	})
+}
 
-				select {
-				case runErr := <-done:
-					return assert.NoError(t, runErr)
-				case <-time.After(200 * time.Millisecond):
-					t.Errorf("Run did not complete in expected time")
-					return false
-				}
-			},
-		},
-		{
-			name: "Stop_With_Component_Errors",
-			args: args{
-				service: func() *HopperMQService {
-					mockBroker := mocks.NewMockIService(t)
-					mockTransport := mocks.NewMockTransport(t)
-					logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-					return &HopperMQService{
-						broker:     mockBroker,
-						tcpHandler: mockTransport,
-						logger:     logger,
-					}
-				}(),
-				ctx: context.Background(),
-			},
-			want: true,
-			wantErr: func(t assert.TestingT, value interface{}, msgAndArgs ...interface{}) bool {
-				args := value.(args)
-				mockBroker := args.service.broker.(*mocks.MockIService)
-				mockTransport := args.service.tcpHandler.(*mocks.MockTransport)
+func TestHopperMQService_Stop(t *testing.T) {
+	t.Parallel()
 
-				mockTransport.EXPECT().Stop(mock.Anything).Return(errors.New("transport stop failed")).Once()
-				mockBroker.EXPECT().Stop(mock.Anything).Return(errors.New("broker stop failed")).Once()
+	errTransport := errors.New("transport stop failed")
+	errBroker := errors.New("broker stop failed")
 
-				stopErr := args.service.Stop(args.ctx)
-				return assert.NoError(t, stopErr)
-			},
-		},
-	}
+	service, broker, transport := newService(t)
+	transportStop := transport.EXPECT().Stop(mock.Anything).Return(errTransport).Once()
+	broker.EXPECT().Stop(mock.Anything).Return(errBroker).Once().NotBefore(transportStop)
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, tt.want, tt.args.service != nil)
-
-			if tt.wantErr != nil {
-				tt.wantErr(t, tt.args)
-			}
-		})
-	}
+	err := service.Stop(t.Context())
+	require.ErrorIs(t, err, errTransport)
+	require.ErrorIs(t, err, errBroker)
 }

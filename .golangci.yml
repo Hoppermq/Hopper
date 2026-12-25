@@ -1,304 +1,272 @@
+# Lint configuration for Hopper, taken from the Dockzilla backend so both projects
+# follow the same rules. The Hopper-specific exceptions are commented below.
+#
+# Baseline: the Uber Go Style Guide.
+#   https://github.com/uber-go/guide/blob/master/style.md
+#
+# Every linter below is enabled because it mechanises a specific rule from that
+# guide (or from Dockzilla's GO_STYLE.md, which explains the same rules with
+# examples). If you are about to disable something here, read
+# the rule it enforces first.
+#
+# Usage:
+#   golangci-lint run          # report
+#   golangci-lint run --fix    # apply the auto-fixable subset
+version: "2"
+
 run:
-  # default concurrency is a available CPU number
-  concurrency: 4
-
-  # timeout for analysis, e.g. 30s, 5m, default is 1m
-  timeout: 1m
-
-  # exit code when at least one issue was found, default is 1
-  issues-exit-code: 1
-
-  # include test files or not, default is true
+  timeout: 5m
   tests: true
 
-# all available settings of specific linters
-linters-settings:
-  errcheck:
-    # report about not checking of errors in type assetions: `a := b.(MyStruct)`;
-    # default is false: such cases aren't reported by default.
-    check-type-assertions: false
-
-    # report about assignment of errors to blank identifier: `num, _ := strconv.Atoi(numStr)`;
-    # default is false: such cases aren't reported by default.
-    check-blank: false
-
-  funlen:
-    lines: 80
-    statements: 40
-
-  govet:
-    # settings per analyzer
-    settings:
-      printf: # analyzer name, run `go tool vet help` to see all analyzers
-        funcs: # run `go tool vet help printf` to see available settings for `printf` analyzer
-          - (github.com/golangci/golangci-lint/pkg/logutils.Log).Infof
-          - (github.com/golangci/golangci-lint/pkg/logutils.Log).Warnf
-          - (github.com/golangci/golangci-lint/pkg/logutils.Log).Errorf
-          - (github.com/golangci/golangci-lint/pkg/logutils.Log).Fatalf
-
-    # enable or disable analyzers by name
-    enable:
-      - atomicalign
-      - shadow
-    #  - fieldalignment
-    enable-all: false
-    disable-all: false
-  golint:
-    # minimal confidence for issues, default is 0.8
-    min-confidence: 0
-  gofmt:
-    # simplify code: gofmt with `-s` option, true by default
-    simplify: true
-  goimports:
-    # put imports beginning with prefix after 3rd-party packages;
-    # it's a comma-separated list of prefixes
-    local-prefixes: github.com/hoppermq/
-  gocyclo:
-    # minimal code complexity to report, 30 by default (but we recommend 10-20)
-    min-complexity: 15
-  gocognit:
-    # minimal code complexity to report, 30 by default (but we recommend 10-20)
-    min-complexity: 30
-  maligned:
-    # print struct with more effective memory layout or not, false by default
-    suggest-new: true
-  goconst:
-    # minimal length of string constant, 3 by default
-    min-len: 3
-    # minimal occurrences count to trigger, 3 by default
-    min-occurrences: 3
-  misspell:
-    # Correct spellings using locale preferences for US or UK.
-    # Default is to use a neutral variety of English.
-    # Setting locale to US will correct the British spelling of 'colour' to 'color'.
-    locale: US
-    ignore-words:
-      - someword
-  lll:
-    # max line length, lines longer will be reported. Default is 120.
-    # '\t' is counted as 1 character by default, and can be changed with the tab-width option
-    line-length: 120
-    # tab width in spaces. Default to 1.
-    tab-width: 1
-  unparam:
-    # Inspect exported functions, default is false. Set to true if no external program/library imports your code.
-    # XXX: if you enable this setting, unparam will report a lot of false-positives in text editors:
-    # if it's called for subdir of a project it can't find external interfaces. All text editor integrations
-    # with golangci-lint call it on a directory with the changed file.
-    check-exported: false
-  nakedret:
-    # make an issue if func has more lines of code than this setting and it has naked returns; default is 30
-    max-func-lines: 30
-  prealloc:
-    # XXX: we don't recommend using this linter before doing performance profiling.
-    # For most programs usage of prealloc will be a premature optimization.
-
-    # Report preallocation suggestions only on simple loops that have no returns/breaks/continues/gotos in them.
-    # True by default.
-    simple: true
-    range-loops: true # Report preallocation suggestions on range loops, true by default
-    for-loops: false # Report preallocation suggestions on for loops, false by default
-  gocritic:
-    # Enable multiple checks by tags, run `GL_DEBUG=gocritic golangci-lint run` to see all tags and checks.
-    # Empty list by default. See https://github.com/go-critic/go-critic#usage -> section "Tags".
-    enabled-tags:
-      - performance
-
-    settings: # settings passed to gocritic
-      captLocal: # must be valid enabled check name
-        paramsOnly: true
-      rangeValCopy:
-        sizeThreshold: 32
-        skipTestFuncs: true
-  godox:
-    # report any comments starting with keywords, this is useful for TODO or FIXME comments that
-    # might be left in the code accidentally and should be resolved before merging
-    keywords: # default keywords are TODO, BUG, and FIXME, these can be overwritten by this setting
-      - NOTE
-      - OPTIMIZE # marks code that should be optimized before merging
-      - HACK # marks hack-arounds that should be removed before merging
-  dogsled:
-    # checks assignments with too many blank identifiers; default is 2
-    max-blank-identifiers: 2
-  varnamelen: # https://github.com/blizzy78/varnamelen?tab=readme-ov-file#golangci-lint-integration
-    ignore-names:
-      - err
-    ignore-decls:
-      - c echo.Context
-      - c *gin.Context
-      - t testing.T
-      - i int
-      - T any
-  whitespace:
-    multi-if: false   # Enforces newlines (or comments) after every multi-line if statement
-    multi-func: false # Enforces newlines (or comments) after every multi-line function signature
-  depguard:
-    rules:
-      prevent_unmaintained_packages:
-        list-mode: lax # allow unless explicitely d
-        files:
-          - $all
-          - "!$test"
-        allow:
-          - $gostd
-        deny:
-          - pkg: io/ioutil
-            desc: "replaced by io and os packages since Go 1.16: https://tip.golang.org/doc/go1.16#ioutil"
 linters:
-  disable-all: true
+  # Keep golangci-lint's default set (errcheck, govet, ineffassign,
+  # staticcheck, unused) and add to it.
+  default: standard
+
   enable:
-    # https://golangci-lint.run/usage/linters/
-    - asciicheck
-    - asasalint
-    - bidichk
-    - bodyclose
-    # - deadcode -> unused
-    - containedctx
-    - contextcheck
-    # - copyloopvar -> unknown in v1.56.2 ???
-    # - cyclop -> duplicates gocyclo/maintidx
-    - decorder
-    - depguard
-    - dogsled
-    # - dupl --> annoying when writing similar sql queries
-    - dupword
-    - durationcheck
-    - errcheck
-    - exhaustive
-    - errchkjson
-    - errname
-    - errorlint
-    - exhaustive
-    # - exhaustruct --> Not convinced it's useful
-    # - exhaustivestruct
-    - exportloopref
-    - funlen
-    - forbidigo
-    - forcetypeassert
-    # - gci
-    - ginkgolinter
-    - gochecknoinits
-    - gochecksumtype
-    # - gochecknoglobals -->
-    - gocognit
-    - goconst
+    # -- Errors -------------------------------------------------------------
+    # "Error Wrapping", "Error Types", "Handle Errors Once"
+    - errorlint # %w / errors.Is / errors.As used correctly
+    - errname # sentinel errors are ErrFoo, error types are FooError
+    - nilerr # don't `return nil` after checking `err != nil`
+    - nilnesserr # don't return a *different* nil error
+    - nilnil # never return (nil, nil) for (value, error)
+    - wrapcheck # errors crossing a package boundary carry context
+
+    # -- Documentation & naming ---------------------------------------------
+    # "Avoid Naked Parameters", "Package Names", "Function Names"
+    - revive # doc comments on exported items, naming, early return
+    - godoclint # doc comment starts with the identifier's name
+    - godot # comments are sentences and end with a period
+    - misspell # typos in comments ("stary the main loop")
+    - predeclared # don't shadow len, cap, new, min, max...
+    - inamedparam # "Avoid Naked Parameters": name interface method params
+    - goprintffuncname # "Naming Printf-style Functions": suffix them with f
+
+    # -- API shape ----------------------------------------------------------
+    # "Receivers and Interfaces", "Functional Options", "Avoid Naked Returns"
+    - recvcheck # don't mix pointer and value receivers on one type
+    - ireturn # accept interfaces, return concrete types
+    - iface # don't declare interfaces nobody needs
+    - funcorder # exported methods before unexported ones
+    - nakedret # no naked returns in anything but a tiny function
+    - unparam # unused / always-identical parameters
+
+    # -- Context & concurrency ----------------------------------------------
+    # "Context first parameter", goroutine lifetime discipline
+    - containedctx # never store a context.Context in a struct
+    - contextcheck # don't drop an inherited context
+    - fatcontext # no context built up inside a loop
+    - noctx # use the ctx-aware variant when one exists
+
+    # -- Correctness --------------------------------------------------------
+    - bodyclose # every HTTP response body is closed
+    - durationcheck # no accidental time.Duration multiplication
+    - errchkjson # json.Marshal error handling
+    - forcetypeassert # `x.(T)` without the ok form is a panic waiting
+    - makezero # no append to a non-zero-length make()
+    - reassign # don't reassign another package's variables
+    - copyloopvar # loop variable copies (Go 1.22+ semantics)
+    - intrange # `for i := range n`
+    - usestdlibvars # http.MethodGet over "GET"
+    - modernize # use current stdlib/language features
+
+    # -- Simplicity ---------------------------------------------------------
+    # "Reduce Nesting", "Avoid init()", "Prefer strconv over fmt"
     - gocritic
-    # - gocyclo -> duplicate gocyclo
-    - godot
-    - godox
-    - err113
-    - gofmt
-    # - gofumpt -> conflicts with wsl
-    - goimports
-    - gosimple
-    # - golint --> revive
-    - revive
-    - mnd
-    # - gomoddirectives
-    # - gomodguard
-    - goprintffuncname
-    - gosec
-    - gosmopolitan
-    - gosimple
-    - govet
-    - grouper
-    - ineffassign
-    - importas
-    - inamedparam
-    # - intrange
-    - interfacebloat
-    # - interfacer --> (deprecated)
-    # - ireturn --> disabled to allow interface returns (DIP compliance)
-    - lll
-    - loggercheck
-    # - maintidx --> deplicates gocyclo
-    - makezero
-    - mirror
-    # - maligned --> govet:fieldalignment
-    # - megacheck --> (deprecated)
-    - misspell
-    - musttag
-    - nakedret
-    - prealloc
-    - nestif
-    - nilerr
-    - nilnil
-    - nolintlint
-    - rowserrcheck
-    - noctx
-    - nonamedreturns
-    # - scopelint -> exportloopref
-    - nosprintfhostport
-    - exportloopref
-    - staticcheck
-    # - structcheck -> unused
-    - stylecheck
-    - paralleltest
-    - typecheck
-    - perfsprint
-    - prealloc
-    - predeclared
-    - reassign
-    - promlinter
-    - protogetter
-    - rowserrcheck
-    - sloglint
-    - spancheck
-    - sqlclosecheck
-    - stylecheck
-    - tagalign
-    - tagliatelle
-    - tenv
-    - testableexamples
-    # - testifylint -> disallow assert.Error which is commonly needed
-    # - testpackage -> too late for that
-    - thelper
-    - tparallel
-    - unconvert
-    - unparam
-    - unused
-    - usestdlibvars
-    - varnamelen
+    - gochecknoinits # no init() functions
+    - gochecknoglobals # "Avoid Mutable Globals": inject, don't share state
+    - embeddedstructfieldcheck # "Embedding in Structs": embeds first, then a blank line
+    - nestif # deep nesting means you missed an early return
+    - unconvert # no redundant type conversions
     - wastedassign
-    # - varcheck -> unused
     - whitespace
-    # - wrapcheck -> a lot of times you don't want to wrap errors
-    # - wsl -> a lot of times it does not make sense, for example when you have 2 variables assigned on the same line then 2 if checks
-    # - zerologlint -> Will most probably never use it
-  fast: false
+    - prealloc # "Prefer Specifying Container Capacity"
+    - perfsprint # strconv over fmt.Sprintf
 
-issues:
-  # Independently from option `exclude` we use default exclude patterns,
-  # it can be disabled by this option. To list all
-  # excluded by default patterns execute `golangci-lint run --help`.
-  # Default value for this option is true.
-  exclude-use-default: false
+    # -- Logging ------------------------------------------------------------
+    - sloglint # consistent log/slog usage across the codebase
 
-  exclude-generated: lax
+    # -- Security -----------------------------------------------------------
+    - gosec
 
-  exclude-rules:
-    - path: _test\.go
-      linters:
-        - gochecknoglobals
-        - varnamelen
-        - dupl
-        - funlen
-        - noctx
-        - lll
-        - gocritic
-        - containedctx
-        - forcetypeassert
-        - thelper
-    - path: mocks
-      linters:
-        - gochecknoglobals
-        - varnamelen
-        - dupl
-        - funlen
-        - noctx
-        - lll
-        - gocritic
-        - containedctx
-        - forcetypeassert
-        - thelper
-        - typecheck
+    # -- Tests --------------------------------------------------------------
+    - thelper # helpers call t.Helper()
+    - tparallel # t.Parallel() used coherently
+    - usetesting # t.TempDir/t.Setenv over hand-rolled equivalents
+    - testableexamples
+
+    # -- Meta ---------------------------------------------------------------
+    - nolintlint # every //nolint must be specific and explained
+    - lll # keep lines readable
+
+  settings:
+    revive:
+      # Fail on style violations rather than merely reporting them.
+      severity: error
+      rules:
+        # Exported identifiers are documented; unexported ones are NOT
+        # required to be. This is the project's comment rule.
+        - name: exported
+          arguments: [checkPrivateReceivers, disableStutteringCheck]
+        - name: package-comments
+        # Naming
+        - name: var-naming # serviceID, not serviceId; URL, not Url
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: time-naming
+        # Errors
+        - name: error-return # error is the last return value
+        - name: error-naming
+        - name: error-strings # lowercase, no trailing punctuation
+        - name: errorf # fmt.Errorf over errors.New(fmt.Sprintf(...))
+        - name: indent-error-flow
+        # Control flow — "Reduce Nesting"
+        - name: early-return
+        - name: superfluous-else
+        - name: unreachable-code
+        - name: empty-block
+        # Context
+        - name: context-as-argument # ctx is the first parameter
+        - name: context-keys-type
+        # Misc
+        - name: blank-imports
+        - name: dot-imports
+        - name: increment-decrement
+        - name: range
+        - name: unexported-return
+
+    sloglint:
+      # We use the key-value form throughout; don't allow both styles.
+      no-mixed-args: true
+      kv-only: true
+      # Prefer InfoContext/WarnContext so logs carry trace information.
+      context: all
+      # The message is a constant; variable data belongs in the attributes.
+      static-msg: true
+      no-raw-keys: false
+      key-naming-case: snake
+
+    ireturn:
+      allow:
+        - anon
+        - error
+        - empty
+        - stdlib
+        # The guide's own "Functional Options" pattern requires constructors'
+        # With* helpers to return the Option INTERFACE, which is a deliberate
+        # exception to "accept interfaces, return concrete types".
+        - .*Option$
+        # Hopper: pool and gob helpers are generic, and the protocol contracts
+        # in pkg/domain require getters that return other domain interfaces.
+        - generic
+        - github.com/hoppermq/hopper/pkg/domain\..*
+
+    wrapcheck:
+      ignore-sigs:
+        - .Errorf(
+        - errors.New(
+        - errors.Unwrap(
+        - errors.Join(
+        - .Wrap(
+        - .Wrapf(
+        # Terminal classifies an error as non-retryable; it wraps rather than
+        # replaces, and the error it is given is already wrapped by its caller.
+        - .Terminal(
+
+    nestif:
+      min-complexity: 4
+
+    nakedret:
+      max-func-lines: 0 # no naked returns at all
+
+    lll:
+      # Uber: "We recommend a soft line length limit of 99 characters."
+      line-length: 99
+      tab-width: 4
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+        - opinionated
+      disabled-checks:
+        # Conflicts with the wrapped-error style used across the codebase.
+        - hugeParam
+        - rangeValCopy
+
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # readability beats padding for config structs
+
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+
+  exclusions:
+    generated: lax
+    paths:
+      - '_test\.go$'
+      - '(^|/)mocks/'
+      - '(^|/)mock_[^/]*\.go$'
+    # NOTE: the "comments" preset is deliberately NOT used — it suppresses the
+    # missing-package-comment and doc-comment findings, which are exactly the
+    # rules this project cares about.
+    presets:
+      - std-error-handling
+    rules:
+      # The embedded config filesystem must be a package-level var for
+      # //go:embed to work; it is read-only, so it is not "mutable global state".
+      - path: ^cmd/
+        linters:
+          - gochecknoglobals
+      # Hopper: renaming the package would touch every importer.
+      - path: ^internal/common/
+        linters:
+          - revive
+        text: avoid meaningless package names
+      # Hopper: the wire format stores lengths in fixed-width integers and does
+      # not reject oversized frames yet. Remove this once it validates them.
+      - path: ^internal/mq/core/protocol/
+        linters:
+          - gosec
+        text: G115
+      # Hopper: the protocol and the client SDK are being built, and hold fields
+      # and methods that nothing calls yet.
+      - path: ^(internal/mq/core/protocol|pkg/client)/
+        linters:
+          - unused
+
+formatters:
+  enable:
+    # NOTE: Uber's Linting section names goimports, but modern goimports splits
+    # module-local imports ("github.com/hoppermq/...") into a THIRD group, which directly
+    # contradicts the guide's own "Import Group Ordering" rule ("There should be
+    # two import groups: standard library, and everything else"). The two cannot
+    # both be satisfied, so we follow the rule and use gofmt + gci, which
+    # produce exactly the grouping the guide describes.
+    - gofmt
+    - gci # enforces the import grouping below
+
+  settings:
+    gci:
+      # Uber: "There should be two import groups: standard library, and
+      # everything else." Our own packages sort in with everything else.
+      sections:
+        - standard
+        - default
+      custom-order: true
+
+  exclusions:
+    generated: lax
+    paths:
+      - '_test\.go$'
+      - '(^|/)mocks/'
+      - '(^|/)mock_[^/]*\.go$'

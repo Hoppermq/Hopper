@@ -4,13 +4,16 @@ package domain
 type ContainerState string
 
 const (
-	// ContainerCreated State represent the Container ContainerCreated Waiting for handshake process.
+	// ContainerCreated State represent the container created and waiting for the
+	// handshake process.
 	ContainerCreated ContainerState = "CONTAINER_CREATED"
 
-	// ContainerOpenSent State represent the first phase of the handshake sending the OpenFrame to the client.
+	// ContainerOpenSent State represent the first phase of the handshake,
+	// sending the OpenFrame to the client.
 	ContainerOpenSent ContainerState = "OPEN_SENT"
 
-	// ContainerOpenRcvd State represent the confirmation of the received OpenFrame from the client.
+	// ContainerOpenRcvd State represent the confirmation of the received
+	// OpenFrame from the client.
 	ContainerOpenRcvd ContainerState = "OPEN_RCVD"
 
 	// ContainerConnected State represent the validation and connection from the client
@@ -21,7 +24,7 @@ const (
 	// and the container have no more clients reserve the container while clients are rebooting.
 	ContainerReserved ContainerState = "RSRVD"
 
-	// Idle State represent the state when no clients have been CONNECTED
+	// ContainerIdle State represent the state when no clients have been CONNECTED
 	// for a while so could be stolen by a new one (overriding topics and all).
 	ContainerIdle ContainerState = "IDLE"
 )

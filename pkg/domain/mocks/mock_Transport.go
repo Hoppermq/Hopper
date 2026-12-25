@@ -7,7 +7,6 @@ package mocks
 import (
 	"context"
 
-	"github.com/hoppermq/hopper/pkg/domain"
 	mock "github.com/stretchr/testify/mock"
 )
 
@@ -130,46 +129,6 @@ func (_c *MockTransport_Name_Call) Return(s string) *MockTransport_Name_Call {
 
 func (_c *MockTransport_Name_Call) RunAndReturn(run func() string) *MockTransport_Name_Call {
 	_c.Call.Return(run)
-	return _c
-}
-
-// RegisterEventBus provides a mock function for the type MockTransport
-func (_mock *MockTransport) RegisterEventBus(eb domain.IEventBus) {
-	_mock.Called(eb)
-	return
-}
-
-// MockTransport_RegisterEventBus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RegisterEventBus'
-type MockTransport_RegisterEventBus_Call struct {
-	*mock.Call
-}
-
-// RegisterEventBus is a helper method to define mock.On call
-//   - eb domain.IEventBus
-func (_e *MockTransport_Expecter) RegisterEventBus(eb interface{}) *MockTransport_RegisterEventBus_Call {
-	return &MockTransport_RegisterEventBus_Call{Call: _e.mock.On("RegisterEventBus", eb)}
-}
-
-func (_c *MockTransport_RegisterEventBus_Call) Run(run func(eb domain.IEventBus)) *MockTransport_RegisterEventBus_Call {
-	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 domain.IEventBus
-		if args[0] != nil {
-			arg0 = args[0].(domain.IEventBus)
-		}
-		run(
-			arg0,
-		)
-	})
-	return _c
-}
-
-func (_c *MockTransport_RegisterEventBus_Call) Return() *MockTransport_RegisterEventBus_Call {
-	_c.Call.Return()
-	return _c
-}
-
-func (_c *MockTransport_RegisterEventBus_Call) RunAndReturn(run func(eb domain.IEventBus)) *MockTransport_RegisterEventBus_Call {
-	_c.Run(run)
 	return _c
 }
 

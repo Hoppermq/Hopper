@@ -3,7 +3,7 @@ package frames
 import "github.com/hoppermq/hopper/pkg/domain"
 
 // FrameManager will classify the frame.
-type FrameManager struct {}
+type FrameManager struct{}
 
 // IsControlFrame return if frame is in range of control frame.
 func (fm *FrameManager) IsControlFrame(ft domain.FrameType) bool {

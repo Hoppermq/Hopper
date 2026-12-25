@@ -3,6 +3,8 @@ package client
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/hoppermq/hopper/pkg/domain"
 )
 
+// ClientState tells whether the client is running.
 type ClientState bool
 
 // Client represent the sdk client.
@@ -34,48 +37,67 @@ type Client struct {
 	logger *slog.Logger
 }
 
-// Option type represent the injection function.
-type Option func(*Client)
-
-func WithConfig(cfg *config.ClientConfig) Option {
-	return func(c *Client) {}
+// Option configures a Client during construction. It is an interface rather than
+// a bare function type so that options stay comparable in tests and can grow
+// behaviour later without breaking callers.
+type Option interface {
+	apply(c *Client)
 }
 
+// optionFunc adapts a plain function to the Option interface.
+type optionFunc func(*Client)
+
+func (f optionFunc) apply(c *Client) { f(c) }
+
+// WithConfig is accepted for forward compatibility: the client does not read its
+// configuration yet.
+func WithConfig(_ *config.ClientConfig) Option {
+	return optionFunc(func(*Client) {})
+}
+
+// WithLogger sets the structured logger used by the client. It is required:
+// NewClient fails when no logger is provided.
 func WithLogger(logger *slog.Logger) Option {
-	return func(c *Client) {
+	return optionFunc(func(c *Client) {
 		c.logger = logger
-	}
+	})
 }
 
-func withTransport() Option {
-	return func(c *Client) {
-		tcpClient := tcp.NewTCPClient(
-			tcp.WithLogger(c.logger),
-		)
-		c.transport = tcpClient
-	}
+// WithTransport sets the transport used to reach the broker. It is optional: a
+// TCP transport to the default local address is used when it is not set.
+func WithTransport(transport domain.Transport) Option {
+	return optionFunc(func(c *Client) {
+		c.transport = transport
+	})
 }
 
-// NewClient create a new client.
-func NewClient(opts ...Option) *Client {
+// NewClient builds a Client from opts. It returns an error when a required
+// option is missing.
+func NewClient(opts ...Option) (*Client, error) {
 	c := &Client{}
-
-	opts = append(opts, withTransport())
-	for _, opts := range opts {
-		opts(c)
+	for _, opt := range opts {
+		opt.apply(c)
 	}
 
-	return c
+	if c.logger == nil {
+		return nil, errors.New("client: logger is required")
+	}
+
+	if c.transport == nil {
+		c.transport = tcp.NewTCPClient(tcp.WithLogger(c.logger))
+	}
+
+	return c, nil
 }
 
 // Run start the client sdk workers.
 func (c *Client) Run(ctx context.Context) error {
-	c.logger.Info("starting hopperMQ client")
+	c.logger.InfoContext(ctx, "starting hopperMQ client")
 	ctx, c.cancel = context.WithCancel(ctx)
 
 	c.setState(true)
 	if err := c.transport.Run(ctx); err != nil {
-		return err
+		return fmt.Errorf("run %s: %w", c.transport.Name(), err)
 	}
 
 	<-ctx.Done()
@@ -84,7 +106,7 @@ func (c *Client) Run(ctx context.Context) error {
 
 // Stop gracefully shutdown the client sdk.
 func (c *Client) Stop(ctx context.Context) error {
-	c.logger.Info("stopping hopperMQ client", "client_id", c.id)
+	c.logger.InfoContext(ctx, "stopping hopperMQ client", "client_id", c.id)
 	c.setState(false)
 
 	if c.cancel != nil {
@@ -98,7 +120,7 @@ func (c *Client) Stop(ctx context.Context) error {
 	}
 
 	c.wg.Wait()
-	c.logger.Info("hopperMQ client stopped successfully")
+	c.logger.InfoContext(ctx, "hopperMQ client stopped successfully")
 	return nil
 }
 

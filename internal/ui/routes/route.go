@@ -1,3 +1,4 @@
+// Package routes holds the route table of the UI.
 package routes
 
 import (
@@ -5,12 +6,12 @@ import (
 	"github.com/hoppermq/hopper/internal/ui/handlers"
 )
 
-// RegisterBaseRoutes register to the engine the routes under "/".
-func RegisterBaseRoutes(e *gin.Engine) {
-	e.GET("/", handlers.DashboardHandler())
-}
-
-func RegisterRoutes(e *gin.Engine) {
-	e.GET("/ping", handlers.Ping())
-	e.GET("/health", handlers.HealthHandler())
+// Routes returns a registration that mounts the UI pages, streaming pings from
+// stream. Pass the result to http.WithRoutes.
+func Routes(stream *handlers.PingStream) func(router gin.IRouter) {
+	return func(router gin.IRouter) {
+		router.GET("/", handlers.DashboardHandler())
+		router.GET("/ping", stream.Ping)
+		router.GET("/health", handlers.HealthHandler())
+	}
 }

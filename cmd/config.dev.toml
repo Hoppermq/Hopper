@@ -1,0 +1,42 @@
+# Hopper configuration for APP_ENV=dev, which is also the default environment.
+#
+# Every key here is read by the service. A key that does not match a koanf tag
+# is silently ignored, so check that a new one actually arrives.
+
+[service]
+name = "Hopper"
+version = "v0.0.1"
+
+[eventbus]
+max_buffer = 1024             # Events buffered per subscriber before dropping
+
+[tcp]
+service_name = "tcp-handler"
+host = "0.0.0.0"              # Bind to all interfaces
+port = 5672                   # Main TCP port for MQ connections
+
+[http]
+service_name = "hopper-http-server"
+service_version = "v0.0.1"
+
+[http.http_server]
+port = 8082                   # Metrics endpoint
+read_timeout = "10s"
+write_timeout = "10s"
+
+[http.telemetry]
+enabled = false
+
+[ui]
+service_name = "hopper-ui"
+service_version = "v0.0.1"
+
+[ui.http_server]
+port = 9092                   # Admin/management interface
+read_timeout = "10s"
+# The health page streams server-sent events from /ping for as long as it is
+# open. A negative value means no timeout; zero would fall back to 10s.
+write_timeout = "-1s"
+
+[ui.telemetry]
+enabled = false

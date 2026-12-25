@@ -17,10 +17,10 @@ func (evt *BaseEvent) GetType() domain.EventType {
 
 // NewConnectionEvent represent the event for a new connection.
 type NewConnectionEvent struct {
+	BaseEvent
+
 	Conn      domain.Connection
 	Transport domain.TransportType
-
-	BaseEvent
 }
 
 // GetType return the eventType.
@@ -35,12 +35,12 @@ func (evt *NewConnectionEvent) GetTransport() domain.TransportType {
 
 // ClientDisconnectEvent represent the disconnection event of a client.
 type ClientDisconnectEvent struct {
+	BaseEvent
+
 	ClientID  domain.ID
 	Transport domain.TransportType
 
 	Conn domain.Connection
-
-	BaseEvent
 }
 
 // GetTransport return the transport used.
@@ -50,10 +50,10 @@ func (evt *ClientDisconnectEvent) GetTransport() domain.TransportType {
 
 // MessageReceivedEvent represent a new message received event.
 type MessageReceivedEvent struct {
+	BaseEvent
+
 	Message   []byte
 	Transport domain.TransportType
-
-	BaseEvent
 }
 
 // GetType return the eventType.
@@ -68,12 +68,12 @@ func (evt *MessageReceivedEvent) GetTransport() domain.TransportType {
 
 // SendMessageEvent represent a new message sent evet.
 type SendMessageEvent struct {
+	BaseEvent
+
 	ClientID  domain.ID
 	Conn      domain.Connection
 	Message   []byte
 	Transport domain.TransportType
-
-	BaseEvent
 }
 
 // GetType return the eventType.
@@ -88,10 +88,10 @@ func (evt *SendMessageEvent) GetTransport() domain.TransportType {
 
 // ClientDisconnectedEvent represent th event of client disconnection.
 type ClientDisconnectedEvent struct {
+	BaseEvent
+
 	Conn      domain.Connection
 	Transport domain.TransportType
-
-	BaseEvent
 }
 
 // GetType return the eventType.

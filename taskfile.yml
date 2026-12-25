@@ -20,7 +20,7 @@ tasks:
     cmds:
       - mkdir -p {{.BUILD_DIR}}
       - echo "🔨 Building Hopper service..."
-      - go build -o {{.BUILD_DIR}}/hopper {{.MODULE}}
+      - go build -o {{.BUILD_DIR}}/hopper {{.MODULE}}/cmd
       - echo "✅ Service binary built at {{.BUILD_DIR}}/hopper"
 
   # Task to build the client binary

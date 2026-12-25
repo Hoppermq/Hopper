@@ -4,6 +4,7 @@ package common
 import (
 	"bytes"
 	"encoding/gob"
+	"fmt"
 
 	"github.com/hoppermq/hopper/pkg/domain"
 )
@@ -24,7 +25,7 @@ func Serialize[T any](d T) ([]byte, error) {
 	encoder := gob.NewEncoder(&buff)
 	err := encoder.Encode(d)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("encode value: %w", err)
 	}
 
 	return buff.Bytes(), nil
@@ -36,7 +37,9 @@ func Deserialize[T any](d []byte) (T, error) {
 
 	buff := bytes.NewReader(d)
 	decoder := gob.NewDecoder(buff)
-	err := decoder.Decode(&res)
+	if err := decoder.Decode(&res); err != nil {
+		return res, fmt.Errorf("decode value: %w", err)
+	}
 
-	return res, err
+	return res, nil
 }

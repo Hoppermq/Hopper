@@ -3,6 +3,9 @@ package container
 import "github.com/hoppermq/hopper/pkg/domain"
 
 // UpdateContainerState will update the container state to a new state.
-func (manager *Manager) UpdateContainerState(containerID domain.ID, newState domain.ContainerState) {
-	manager.Containers[containerID].SetState(newState)
+func (mgr *Manager) UpdateContainerState(
+	containerID domain.ID,
+	newState domain.ContainerState,
+) {
+	mgr.Containers[containerID].SetState(newState)
 }

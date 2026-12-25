@@ -82,6 +82,6 @@ func CreateBeginFrame(
 }
 
 // CanHandle return if frame match the frame type ?.
-func (f *Frame) CanHandle(frameType domain.FrameType) bool {
+func (f Frame) CanHandle(frameType domain.FrameType) bool {
 	return f.GetType() == frameType
 }

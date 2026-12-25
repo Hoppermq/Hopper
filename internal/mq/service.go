@@ -4,137 +4,115 @@ package mq
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
-	"sync"
 
 	"github.com/hoppermq/hopper/pkg/domain"
 )
 
-// HopperMQService represent the service orchestrator of the application.
+// Verify at compile time that the service can be run by the application.
+var _ domain.Service = (*HopperMQService)(nil)
+
+// HopperMQService runs the broker and the transport that feeds it as one
+// service. The zero value is not usable; build one with New.
 type HopperMQService struct {
-	eb domain.IEventBus
-
-	broker     domain.IService
-	tcpHandler domain.Transport
-
-	logger *slog.Logger
-
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	logger    *slog.Logger
+	broker    domain.Service
+	transport domain.Transport
 }
 
-// Option represent the type options.
-type Option func(*HopperMQService)
+// Option configures a HopperMQService during construction. It is an interface
+// rather than a bare function type so that options stay comparable in tests and
+// can grow behaviour later without breaking callers.
+type Option interface {
+	apply(s *HopperMQService)
+}
 
-// WithLogger inject the logger.
+// optionFunc adapts a plain function to the Option interface.
+type optionFunc func(*HopperMQService)
+
+func (f optionFunc) apply(s *HopperMQService) { f(s) }
+
+// WithLogger sets the structured logger used by the service. Required.
 func WithLogger(logger *slog.Logger) Option {
-	return func(s *HopperMQService) {
+	return optionFunc(func(s *HopperMQService) {
 		s.logger = logger
-	}
+	})
 }
 
-// WithBroker inject broker service.
-func WithBroker(broker domain.IService) Option {
-	return func(s *HopperMQService) {
+// WithBroker sets the broker. Required.
+func WithBroker(broker domain.Service) Option {
+	return optionFunc(func(s *HopperMQService) {
 		s.broker = broker
-	}
+	})
 }
 
-// WithTransport inject transport layer.
+// WithTransport sets the transport clients connect through. Required.
 func WithTransport(transport domain.Transport) Option {
-	return func(s *HopperMQService) {
-		s.tcpHandler = transport
-	}
+	return optionFunc(func(s *HopperMQService) {
+		s.transport = transport
+	})
 }
 
-// WithEventBus inject event bus.
-func WithEventBus(eventBus domain.IEventBus) Option {
-	return func(s *HopperMQService) {
-		s.eb = eventBus
-	}
-}
-
-// New create a new Service orchestrator.
-func New(opts ...Option) *HopperMQService {
-	service := &HopperMQService{}
+// New builds a HopperMQService from opts. It returns an error when a required
+// option is missing.
+func New(opts ...Option) (*HopperMQService, error) {
+	s := &HopperMQService{}
 	for _, opt := range opts {
-		opt(service)
+		opt.apply(s)
 	}
 
-	return service
+	if s.logger == nil {
+		return nil, errors.New("mq service: logger is required")
+	}
+
+	if s.broker == nil {
+		return nil, errors.New("mq service: broker is required")
+	}
+
+	if s.transport == nil {
+		return nil, errors.New("mq service: transport is required")
+	}
+
+	return s, nil
 }
 
-// Name return the service name.
+// Name returns the service name.
 func (h *HopperMQService) Name() string {
 	return "hopper-mq" // should be loaded from config.
 }
 
-func (h *HopperMQService) startService(name string, runner func() error) {
-	h.logger.Info("Starting service", "service", name)
-	if err := runner(); err != nil && !errors.Is(err, context.Canceled) {
-		h.logger.Error("service failed to startup", "service", name, "error", err)
-
-		h.cancel()
-	}
-}
-
-// Run will start all components.
+// Run starts the broker, then the transport. The order matters: the broker must
+// be subscribed to the event bus before the first connection is accepted, or
+// that connection's event reaches nobody.
 func (h *HopperMQService) Run(ctx context.Context) error {
-	ctx, h.cancel = context.WithCancel(ctx) // should be init at the main prob
-	h.wg.Add(1)
-
-	if h.eb == nil {
-		h.logger.Warn("no service bus available")
-		return domain.ErrNoServiceAvailable
+	if err := h.broker.Run(ctx); err != nil {
+		return fmt.Errorf("run %s: %w", h.broker.Name(), err)
 	}
 
-	go h.startService("broker", func() error {
-		defer h.wg.Done()
-		if err := h.broker.Run(ctx); err != nil {
-			h.logger.Warn("failed to run broker", "error", err)
-			return err
-		}
-		return nil
-	})
+	if err := h.transport.Run(ctx); err != nil {
+		return fmt.Errorf("run %s: %w", h.transport.Name(), err)
+	}
 
-	<-ctx.Done()
-	h.logger.Info("Service stopped", "service", h.Name())
+	h.logger.InfoContext(ctx, "service running", "name", h.Name())
 
 	return nil
 }
 
-// Stop will shut down gracefully all components.
+// Stop shuts the transport down, then the broker. Both are stopped even when the
+// first one fails.
 func (h *HopperMQService) Stop(ctx context.Context) error {
-	h.logger.Info("Stopping services")
+	h.logger.InfoContext(ctx, "stopping service", "name", h.Name())
 
-	if h.cancel != nil {
-		h.cancel()
+	var errs []error
+
+	if err := h.transport.Stop(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("stop %s: %w", h.transport.Name(), err))
 	}
 
-	if h.tcpHandler != nil {
-		if err := h.tcpHandler.Stop(ctx); err != nil {
-			h.logger.Error("Failed to stop TCP HAndler")
-		}
+	if err := h.broker.Stop(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("stop %s: %w", h.broker.Name(), err))
 	}
 
-	if h.broker != nil {
-		if err := h.broker.Stop(ctx); err != nil {
-			h.logger.Error("Failed to stop broker")
-		}
-	}
-
-	h.logger.Info("Services stopped")
-	return nil
-}
-
-// RegisterEventBus register the event bus to the services.
-func (h *HopperMQService) RegisterEventBus(bus domain.IEventBus) {
-	h.eb = bus
-
-	if h.broker != nil {
-		h.broker.RegisterEventBus(bus)
-	}
-	if h.tcpHandler != nil {
-		h.tcpHandler.RegisterEventBus(bus)
-	}
+	return errors.Join(errs...)
 }

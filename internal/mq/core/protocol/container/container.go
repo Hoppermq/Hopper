@@ -23,11 +23,6 @@ type Channel struct {
 	RoutingKey string
 }
 
-// GetID returns the channel ID - implements domain.Channel interface.
-func (c *Channel) GetID() domain.ID {
-	return c.ID
-}
-
 // NewChannel create a new Channel.
 func NewChannel(generator func() domain.ID, topic string) *Channel {
 	return &Channel{
@@ -35,6 +30,11 @@ func NewChannel(generator func() domain.ID, topic string) *Channel {
 		Topic:      topic,
 		RoutingKey: "chanID-topic-version", // i guess version should be useful here no?
 	}
+}
+
+// GetID returns the channel ID - implements domain.Channel interface.
+func (c *Channel) GetID() domain.ID {
+	return c.ID
 }
 
 // NewContainer return a new container.

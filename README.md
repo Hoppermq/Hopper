@@ -38,7 +38,7 @@ Modern microservices rely on message brokers to connect services reliably. While
 # Clone and run
 git clone https://github.com/hoppermq/hopper
 cd hopper
-go run main.go
+go run ./cmd
 ```
 
 The server starts on default ports:
@@ -55,6 +55,7 @@ package main
 import (
     "context"
     "encoding/json"
+    "log/slog"
     "github.com/hoppermq/hopper/pkg/client"
 )
 
@@ -66,7 +67,10 @@ type OrderEvent struct {
 }
 
 func main() {
-    producer := client.NewClient()
+    producer, err := client.NewClient(client.WithLogger(slog.Default()))
+    if err != nil {
+        panic(err)
+    }
     
     ctx := context.Background()
     if err := producer.Run(ctx); err != nil {
@@ -97,6 +101,7 @@ import (
     "context"
     "encoding/json"
     "log"
+    "log/slog"
     "github.com/hoppermq/hopper/pkg/client"
 )
 
@@ -108,7 +113,10 @@ type OrderEvent struct {
 }
 
 func main() {
-    consumer := client.NewClient()
+    consumer, err := client.NewClient(client.WithLogger(slog.Default()))
+    if err != nil {
+        panic(err)
+    }
     
     ctx := context.Background()
     if err := consumer.Run(ctx); err != nil {
@@ -134,11 +142,15 @@ package main
 
 import (
     "context"
+    "log/slog"
     "github.com/hoppermq/hopper/pkg/client"
 )
 
 func main() {
-    service := client.NewClient()
+    service, err := client.NewClient(client.WithLogger(slog.Default()))
+    if err != nil {
+        panic(err)
+    }
     
     ctx := context.Background()
     if err := service.Run(ctx); err != nil {

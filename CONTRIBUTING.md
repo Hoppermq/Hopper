@@ -25,7 +25,7 @@ go mod download
 go test ./...
 
 # Start development server
-go run main.go
+go run ./cmd
 ```
 
 ---
@@ -34,10 +34,9 @@ go run main.go
 
 ```
 hopper/
-├── cmd/                    # Application entry points
+├── cmd/                    # Entry point: configuration and dependency wiring
 ├── internal/               # Private application code
 │   ├── application/        # Application orchestration
-│   ├── config/            # Configuration management  
 │   ├── events/            # Event bus implementation
 │   ├── http/              # HTTP server and APIs
 │   ├── mq/                # Message queue core logic
@@ -51,6 +50,23 @@ hopper/
 ├── scripts/               # Build and deployment scripts
 └── taskfile.yml          # Task definitions
 ```
+
+---
+
+### Dependency injection
+
+`cmd/main.go` is the only place where components are created and connected.
+Everything else receives what it needs through its constructor:
+
+- `Option` is an interface with an unexported `apply` method, and `With*`
+  functions return it.
+- The constructor returns an error when a required option is missing, and does no
+  I/O. Ports are bound and connections opened in `Run`.
+- A component defines its own `Config` struct. `cmd/config.go` assembles them, so
+  no package depends on the whole application configuration.
+- Anything that runs implements `domain.Service` and is passed to the application,
+  whose lifecycle belongs to
+  [goloader](https://github.com/zixyos/goloader).
 
 ---
 
@@ -156,13 +172,13 @@ golangci-lint run
 ### Running Services
 ```bash
 # Start Hopper server
-go run main.go
+go run ./cmd
 
 # Run with development config  
-APP_ENV=dev go run main.go
+APP_ENV=dev go run ./cmd
 
 # Build binary
-go build -o hopper main.go
+go build -o hopper ./cmd
 ```
 
 ### Working with Client SDK

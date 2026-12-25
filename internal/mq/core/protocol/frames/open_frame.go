@@ -7,12 +7,15 @@ import (
 // OpenFramePayload represents the payload for open frames in the HopperMQ protocol.
 type OpenFramePayload struct {
 	BasePayload
+
 	SourceID            domain.ID
 	AssignedContainerID domain.ID
 }
 
+// OpenRcvdPayload represents the payload acknowledging an open frame.
 type OpenRcvdPayload struct {
 	BasePayload
+
 	SourceID domain.ID
 }
 
@@ -52,6 +55,7 @@ func (ofp *OpenFramePayload) Sizer() uint16 {
 	return headerSize + dataSize
 }
 
+// Sizer calculates the total size of the open received frame payload.
 func (o OpenRcvdPayload) Sizer() uint16 {
 	headerSize := uint16(0)
 	if o.Header != nil {
@@ -62,6 +66,7 @@ func (o OpenRcvdPayload) Sizer() uint16 {
 	return headerSize + dataSize
 }
 
+// GetSourceID returns the ID of the client that acknowledged the open frame.
 func (o OpenRcvdPayload) GetSourceID() domain.ID {
 	return o.SourceID
 }
